@@ -1,0 +1,42 @@
+#!/bin/sh
+# Commit guard: see scripts/guard/guard.mjs. Enabled by `git config core.hooksPath .githooks`,
+# which `pnpm install` sets.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+command -v node >/dev/null 2>&1 || {
+  echo "guard: node is not on PATH, so this is refused." >&2
+  exit 1
+}
+node "$dir/../scripts/guard/guard.mjs" pre-push "$@" || exit 1
+
+# Then the linters and the fast tests, so that a commit that fails them does not reach the remote.
+# The scenario tests of services/stack and the contracts' tests take longer and run in CI.
+#
+# Only for a push from this repository's own working tree. The guard's tests run this hook in
+# scratch repositories: those have nothing to lint, and running the tests from inside a test
+# would start them again without end.
+root=$(CDPATH= cd -- "$dir/.." && pwd -P) || exit 1
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ "$(CDPATH= cd -- "$top" && pwd -P)" = "$root" ] || exit 0
+[ -z "$DESK_PRE_PUSH" ] || exit 0
+DESK_PRE_PUSH=1
+export DESK_PRE_PUSH
+
+command -v pnpm >/dev/null 2>&1 || {
+  echo "pre-push: pnpm is not on PATH, so this is refused." >&2
+  exit 1
+}
+cd "$root" || exit 1
+pnpm --silent lint || {
+  echo "pre-push: the linters failed. Nothing was pushed." >&2
+  exit 1
+}
+pnpm --silent test:fast || {
+  echo "pre-push: a test failed. Nothing was pushed." >&2
+  exit 1
+}
+# CI runs nothing for a push of documents alone: the test that holds them to the figures the scenario tests pin runs
+# here, for every push. It takes a few seconds.
+pnpm --silent --filter @desk/stack exec vitest run test/documents.test.ts || {
+  echo "pre-push: a document quotes a figure that the tests do not pin. Nothing was pushed." >&2
+  exit 1
+}

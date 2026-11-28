@@ -1,0 +1,23 @@
+{
+  "name": "@desk/sim",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "clock": "tsx src/cli/clock.ts"
+  },
+  "dependencies": {
+    "@desk/marketdata": "workspace:*",
+    "@desk/params": "workspace:*",
+    "@desk/runtime": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

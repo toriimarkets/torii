@@ -1,0 +1,15 @@
+{
+  "name": "@desk/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "forge build",
+    "test": "forge test",
+    "coverage": "forge coverage --no-match-path 'test/gas/*' --report summary --report lcov",
+    "gas": "forge test --match-path 'test/gas/*' -vv",
+    "lint": "forge fmt --check",
+    "format": "forge fmt",
+    "sizes": "forge build --sizes"
+  }
+}

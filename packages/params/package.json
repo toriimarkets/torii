@@ -1,0 +1,22 @@
+{
+  "name": "@desk/params",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./name": "./src/name.ts",
+    "./vectors/*.json": "./vectors/*.json"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "vectors": "tsx scripts/generate-vectors.ts",
+    "report": "tsx scripts/report.ts"
+  },
+  "devDependencies": {
+    "fast-check": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

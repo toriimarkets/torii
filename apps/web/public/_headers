@@ -1,0 +1,8 @@
+# Headers of every file of the site, as the static host reads them. What the page may load
+# and whom it may ask is in the page itself, written there when it is built: see vite.config.ts.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

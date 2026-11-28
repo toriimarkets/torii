@@ -1,0 +1,51 @@
+{
+  "name": "torii",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
+    "test": "pnpm -r --if-present run test",
+    "test:fast": "pnpm --filter './packages/*' --filter './services/*' --filter './apps/*' --filter './scripts' --filter '!@desk/stack' --if-present run test",
+    "lint": "NODE_OPTIONS=--max-old-space-size=4096 eslint . && tsc --noEmit && prettier --check . && pnpm -r --if-present run lint",
+    "format": "prettier --write . && pnpm -r --if-present run format",
+    "vectors": "pnpm --filter @desk/params run vectors",
+    "sim:clock": "pnpm --filter @desk/sim run clock",
+    "demo": "pnpm --filter @desk/stack run demo",
+    "stack:local": "pnpm --filter @desk/stack run local",
+    "drill": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run drill",
+    "reopen": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run reopen",
+    "capital": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run capital",
+    "unpause": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run unpause",
+    "keys": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run keys",
+    "turn-away": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run turn-away",
+    "alert:test": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run alert:test",
+    "host": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run host",
+    "walkthrough": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run walkthrough",
+    "web:deploy": "node scripts/with-env.mjs node scripts/web-deploy.mjs",
+    "rpc:count": "pnpm --filter @desk/stack run rpc:count",
+    "rpc:check": "node scripts/with-env.mjs pnpm --silent --filter @desk/sdk run rpc:check",
+    "contracts:test": "pnpm --filter @desk/contracts run test",
+    "contracts:coverage": "pnpm --filter @desk/contracts run coverage && node scripts/coverage-floor/check.mjs contracts/lcov.info",
+    "keys:generate": "bash scripts/generate-keys.sh",
+    "deploy:sepolia": "cd contracts && GIT_COMMIT=$(git rev-parse HEAD) CONTRACT_SOURCES=$(node ../scripts/contract-sources.mjs) node ../scripts/with-env.mjs forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --with-gas-price 0.1gwei",
+    "verify:sepolia": "node scripts/verify-sepolia.mjs",
+    "smoke:sepolia": "cd contracts && node ../scripts/with-env.mjs forge script script/Smoke.s.sol --rpc-url base_sepolia --broadcast --slow",
+    "fund:sepolia": "cd contracts && node ../scripts/with-env.mjs forge script script/Fund.s.sol --rpc-url base_sepolia --broadcast --with-gas-price 0.1gwei"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "globals": "catalog:",
+    "prettier": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}

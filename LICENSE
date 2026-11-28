@@ -1,0 +1,18 @@
+Copyright (c) 2026 the Torii authors. All rights reserved.
+
+The source in this repository is public so that it can be read, and the software it
+describes evaluated. Reading it, and running it unchanged on your own machine or on a
+test network to evaluate it, are permitted. No other right is granted: not to copy,
+modify, merge, publish, distribute, sublicense, sell or deploy it, or any part of it,
+except as the law allows without a licence or with the written permission of the
+copyright holders.
+
+The contracts under contracts/src are an exception. Each of those files carries the
+SPDX identifier MIT, as the contracts were deployed and verified on Base Sepolia, and
+those files are under the MIT licence. Code of others, such as the libraries under
+contracts/lib and the packages that a package manager installs, keeps its own licence.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS
+USE.

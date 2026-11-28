@@ -1,0 +1,21 @@
+# Nothing enters the image's build but what is named here. `.env`, the private documents and the
+# history of the repository are never in it.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+!services
+!contracts/package.json
+!contracts/deployments/84532.json
+!scripts/package.json
+!apps/web/package.json
+!deploy/entrypoint.sh
+
+# Inside what is let in: nothing that is installed, built or written by a run.
+**/node_modules
+**/coverage
+**/dist
+**/*.log
+**/.env
+**/.env.*

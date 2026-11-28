@@ -1,0 +1,47 @@
+{
+  "name": "@desk/stack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/api/remote.ts"
+  },
+  "scripts": {
+    "test": "forge build --root ../../contracts --quiet && vitest run",
+    "demo": "forge build --root ../../contracts --quiet && tsx src/demo/run.ts",
+    "rpc:count": "forge build --root ../../contracts --quiet && tsx src/tools/rpc-count.ts",
+    "local": "forge build --root ../../contracts --quiet && node src/process/local.ts",
+    "drill": "node src/tools/drill.ts",
+    "reopen": "node src/tools/reopen.ts",
+    "capital": "node src/tools/capital.ts",
+    "unpause": "node src/tools/unpause.ts",
+    "keys": "node src/tools/keys.ts",
+    "turn-away": "node src/tools/turn-away.ts",
+    "alert:test": "node src/tools/alert-test.ts",
+    "host": "node src/tools/host.ts",
+    "walkthrough": "node src/tools/walkthrough.ts"
+  },
+  "dependencies": {
+    "@desk/engine": "workspace:*",
+    "@desk/localchain": "workspace:*",
+    "@desk/marketdata": "workspace:*",
+    "@desk/params": "workspace:*",
+    "@desk/recon": "workspace:*",
+    "@desk/relayer": "workspace:*",
+    "@desk/risk": "workspace:*",
+    "@desk/runtime": "workspace:*",
+    "@desk/sdk": "workspace:*",
+    "@desk/sim": "workspace:*",
+    "@desk/wire": "workspace:*",
+    "viem": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@desk/contracts": "workspace:*",
+    "@types/ws": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

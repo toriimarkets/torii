@@ -1,0 +1,540 @@
+/*
+ * The pages other than Trade: a sheet with a heading, a sentence, and sections under rules.
+ *
+ * No cards and no shadows. A section begins at a rule of ink, a row of a table ends at a
+ * hairline, and whatever must stand out does so by weight or by one mark in vermilion.
+ */
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--s6) var(--s6) var(--s7);
+}
+.page-head h1 {
+  font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+  line-height: 1.05;
+}
+.lede {
+  margin-top: var(--s3);
+  max-width: 68ch;
+  color: var(--ink-soft);
+  font-size: var(--text-l);
+  line-height: 1.4;
+}
+.section {
+  margin-top: var(--s7);
+}
+.section-head {
+  padding-top: var(--s2);
+  border-top: 1.5px solid var(--ink);
+  margin-bottom: var(--s4);
+}
+.section-head h2 {
+  font-size: 1.35rem;
+}
+.note {
+  margin-top: var(--s1);
+  max-width: 76ch;
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+.page p.plain {
+  max-width: 68ch;
+  margin-top: var(--s3);
+}
+
+/*
+ * A row of figures under small labels. Every figure of a row stands on one line, whatever the
+ * length of the label over it: a label, its figure and the line under the figure are three rows
+ * of the grid, which each fact takes over from the row it stands in.
+ */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  column-gap: var(--s6);
+  row-gap: 0;
+  margin: var(--s5) 0 0;
+}
+.section .facts {
+  margin-top: 0;
+}
+.fact {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 2px;
+  padding-bottom: var(--s4);
+}
+.fact dt {
+  align-self: end;
+}
+.fact dd {
+  margin: 0;
+  font-size: var(--text-l);
+  font-weight: 500;
+}
+/* The key figure of a page has a line of its own, and the others stand under it. */
+.fact-large {
+  grid-column: 1 / -1;
+}
+.fact-large dd.num {
+  font-size: clamp(2rem, 4.4vw, 3.2rem);
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+.fact .nowrap {
+  white-space: nowrap;
+}
+.fact dd.fact-note {
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.fact-large dd.fact-note {
+  max-width: 68ch;
+  margin-top: var(--s1);
+}
+
+/* A ledger: a table of hairlines under a rule of ink. */
+.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-m);
+}
+.ledger caption {
+  caption-side: bottom;
+  padding-top: var(--s2);
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+  text-align: left;
+}
+.ledger th {
+  padding: var(--s2) var(--s4) var(--s2) 0;
+  border-bottom: 1.5px solid var(--ink);
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.ledger td {
+  padding: 9px var(--s4) 9px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: baseline;
+}
+.ledger th:last-child,
+.ledger td:last-child {
+  padding-right: 0;
+}
+.ledger .r {
+  text-align: right;
+}
+.ledger .line {
+  display: block;
+}
+.ledger .nowrap {
+  white-space: nowrap;
+}
+/* A row under the pointer is toned, as a ruler laid on a ledger. Not where there is no pointer. */
+@media (hover: hover) {
+  .ledger tbody tr:hover {
+    background: var(--paper-well);
+  }
+}
+.ledger .strong {
+  font-weight: 600;
+}
+.ledger .soft {
+  color: var(--ink-soft);
+}
+.ledger .apart {
+  border-left: 1px solid var(--rule-strong);
+  padding-left: var(--s4);
+}
+
+/* How much of a budget is used. */
+.meter {
+  position: relative;
+  height: 10px;
+  min-width: 80px;
+  background: var(--paper-well);
+  border: 1px solid var(--rule-strong);
+}
+.meter-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink);
+  transition: width 420ms var(--ease);
+}
+.meter-tick {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.meter-tick-accent {
+  background: var(--vermilion);
+  width: 3px;
+}
+.metered {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s1);
+}
+.metered .meter-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  font-size: var(--text-s);
+  color: var(--ink-soft);
+}
+
+/* A block of a list: one position, one symbol. Figures on the left, its ruler on the right. */
+.blocks {
+  display: grid;
+  gap: 0;
+}
+.block {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--s5) var(--s6);
+  align-items: center;
+  padding: var(--s4) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+}
+.block-head h3 {
+  font-size: 1.2rem;
+}
+.block .pairs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--s3) var(--s5);
+  margin: var(--s3) 0 0;
+}
+.pairs dt {
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.pairs dd {
+  margin: 1px 0 0;
+  font-size: var(--text-m);
+}
+.block-ruler {
+  margin: 0;
+  min-width: 0;
+}
+.block-actions {
+  margin-top: var(--s3);
+  display: flex;
+  gap: var(--s2);
+}
+
+/*
+ * What a position's margin lacks before a close, and the button that adds it. It stands out by
+ * a rule of ink beside it and by weight, on the Trade page and on Portfolio alike.
+ */
+.top-up {
+  margin-top: var(--s3);
+  padding: var(--s2) 0 var(--s2) var(--s3);
+  border-left: 3px solid var(--ink);
+  max-width: 76ch;
+  font-size: var(--text-m);
+}
+.top-up-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s2);
+}
+.top-up-note {
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+
+/* The one thing to do on a page: a form of one or two fields and one button of ink. */
+.act {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
+  gap: var(--s5) var(--s6);
+  align-items: start;
+}
+.act form,
+.act-side {
+  display: grid;
+  gap: var(--s2);
+}
+/* Beside the form the figures under the key one stand three across. */
+.act .facts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--s5);
+}
+.act input[type='text'] {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
+  background: transparent;
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+  font-size: var(--text-l);
+}
+.act-note {
+  min-height: 1.4em;
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+.act-other {
+  font-size: var(--text-s);
+}
+
+/* The simulated day as a strip: six phases, as wide as the real time each takes. */
+.strip {
+  margin: 0;
+}
+.strip-bar {
+  position: relative;
+  display: flex;
+  height: 44px;
+  /* Room above it for the time that stands over the mark of now. */
+  margin-top: 34px;
+  border: 1.5px solid var(--ink);
+}
+.strip-phase {
+  position: relative;
+  min-width: 0;
+  border-right: 1px solid var(--rule-strong);
+  overflow: hidden;
+}
+.strip-phase:last-child {
+  border-right: 0;
+}
+/* A flat tone for the phases in which a stock cannot be opened, and a deeper one for the pause. */
+.strip-phase.is-closed {
+  background: var(--paper-well);
+}
+.strip-phase.is-paused {
+  background: var(--paper-edge);
+}
+.strip-now {
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--vermilion);
+  transition: left 900ms linear;
+}
+.strip-now-label {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--vermilion);
+  font-size: var(--text-m);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* Near an end of the day the time stands to the inside of the mark, so that it stays on the strip. */
+.strip-now-label.is-left {
+  left: -1px;
+  transform: none;
+}
+.strip-now-label.is-right {
+  left: auto;
+  right: -1px;
+  transform: none;
+}
+/* The number of a phase, by which the table under the strip names it. */
+.strip-number {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+.strip-table {
+  margin-top: var(--s4);
+}
+.strip-table .is-now td {
+  font-weight: 600;
+}
+
+/* A grid of small rulers: the band of every stock at one look. */
+.rulers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s5) var(--s7);
+}
+.rulers figure {
+  margin: 0;
+  min-width: 0;
+}
+.rulers figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s3);
+  padding-bottom: var(--s1);
+  border-bottom: 1px solid var(--rule);
+}
+.rulers figcaption strong {
+  font-family: var(--font-display);
+  font-size: var(--text-l);
+  font-weight: 500;
+}
+
+/* A list of sentences with a rule between them: what needs a person, a difference, a drill. */
+.lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lines li {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.lines .when {
+  display: block;
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mark-now {
+  color: var(--vermilion);
+  font-weight: 600;
+}
+
+.two-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s6) var(--s7);
+}
+.prose {
+  max-width: 68ch;
+}
+.prose p + p {
+  margin-top: var(--s3);
+}
+
+/* A wide table keeps its columns and scrolls inside its own box. The page itself never scrolls sideways. */
+.ledger-wrap {
+  overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+  .block {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
+  }
+  .act {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rulers,
+  .two-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .page {
+    padding: var(--s5) var(--s4) var(--s7);
+  }
+  .lede {
+    font-size: var(--text-m);
+  }
+  .section {
+    margin-top: var(--s6);
+  }
+  .facts,
+  .act .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--s4);
+  }
+  /*
+   * A ledger on a phone: each row becomes a short list of its own, a label and a value a line,
+   * under the row's first cell as its heading.
+   */
+  .ledger.stacks thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* The caption with them: left as a table's caption beside blocks, it is as narrow as its longest word. */
+  .ledger.stacks,
+  .ledger.stacks tbody,
+  .ledger.stacks tfoot,
+  .ledger.stacks tr,
+  .ledger.stacks td,
+  .ledger.stacks caption {
+    display: block;
+    width: 100%;
+  }
+  .ledger.stacks tr {
+    padding: var(--s3) 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .ledger.stacks td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s4);
+    padding: 3px 0;
+    border: 0;
+    text-align: right;
+  }
+  .ledger.stacks td::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--ink-faint);
+    font-size: var(--text-xs);
+    letter-spacing: 0.08em;
+    text-align: left;
+    text-transform: uppercase;
+  }
+  .ledger.stacks td:first-child {
+    display: block;
+    font-weight: 600;
+    text-align: left;
+  }
+  .ledger.stacks td:first-child::before {
+    content: none;
+  }
+  /* A bar in a stacked row is as wide as the row. */
+  .ledger.stacks td .meter {
+    flex: 1;
+  }
+  /* A cell of prose stands under its label and reads from the left. */
+  .ledger.stacks td.long {
+    display: block;
+    text-align: left;
+  }
+  .ledger.stacks td.long::before {
+    display: block;
+    margin-bottom: 1px;
+  }
+  .ledger.stacks td:empty {
+    display: none;
+  }
+  .ledger.stacks .apart {
+    border-left: 0;
+    padding-left: 0;
+  }
+}

@@ -1,0 +1,31 @@
+# Internal documents and secrets: never commit
+docs-private/
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+# A deployment to a local chain is nobody's business but the machine's
+contracts/deployments/31337.json
+lcov.info
+
+# Local tools
+.claude/skills/
+# CLAUDE.md is the only agent guide. Other tools write this file by themselves.
+AGENTS.md
+.claude/settings.local.json
+.DS_Store
+
+# The outside watch's own settings name the host; the example beside them does not
+deploy/watch/wrangler.jsonc
+.wrangler/

@@ -1,0 +1,38 @@
+# Reconciliation: the daily statement, and the attestor's key.
+#
+# One of the five applications of the desk on its host. All five run the same image. The
+# application is named on the command line (--app), so this file fits whatever prefix the operator
+# chose: `pnpm host plan` prints every command with the names filled in, and `docs/OPERATIONS.md`
+# says what each does. Nothing here is a secret: a service is told those by `pnpm host secrets`.
+
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[processes]
+  app = "node services/stack/src/process/recon.ts"
+
+# What the service writes down so that a restart loses nothing.
+[mounts]
+  source = "desk_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+# It has no service that the internet reaches, and is given no public address. The other
+# applications reach port 8081 over the private network, and each call carries its caller's token.
+# This check only reports: it restarts nothing.
+[checks]
+  [checks.listens]
+    type = "tcp"
+    port = 8081
+    grace_period = "20s"
+    interval = "15s"
+    timeout = "5s"
+
+# Whenever the process ends, it is started again.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

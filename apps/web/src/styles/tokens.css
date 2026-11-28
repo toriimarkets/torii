@@ -1,0 +1,39 @@
+/*
+ * Paper and vermilion.
+ *
+ * A sheet of paper, ink on it, and one mark in vermilion. Indigo is for what is onchain:
+ * an address, a transaction, the band the contract holds. Everything else is a shade of the
+ * paper or of the ink. There is no second accent, no gradient and no shadow that is not a
+ * rule on paper.
+ */
+:root {
+  --paper: #f5f0e6;
+  --paper-well: #ede6d7;
+  --paper-edge: #e0d7c3;
+  --ink: #1d1b18;
+  --ink-soft: #4d4840;
+  --ink-faint: #6f685c;
+  --rule: rgba(29, 27, 24, 0.18);
+  --rule-strong: rgba(29, 27, 24, 0.55);
+  --vermilion: #cf3a1b;
+  --indigo: #26356e;
+
+  --font-display: 'Newsreader Variable', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --font-text: 'Schibsted Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;
+
+  /* A scale in steps of four. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+
+  --text-xs: 0.75rem;
+  --text-s: 0.8125rem;
+  --text-m: 0.9375rem;
+  --text-l: 1.125rem;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}

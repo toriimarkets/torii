@@ -1,0 +1,12 @@
+pnpm-lock.yaml
+docs-private/
+contracts/lib/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+# Written by the deployment script.
+contracts/deployments/
+# Written by the vector generator, which fixes its own layout.
+**/*.generated.json
+# Written by the ABI generator, which fixes its own layout.
+**/*.generated.ts

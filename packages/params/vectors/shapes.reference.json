@@ -1,0 +1,94 @@
+{
+  "description": "Eight price shapes taken from historical two-day limit locks of large-cap stocks. They are shapes for simulated symbols, not statements about any company. Loss beyond full-leverage margin is (day-3 open - day-1 limit price) / base for an up-lock and (day-1 limit price - day-3 open) / base for a down-lock. The share divides that loss by the single-symbol scenario gap computed from the base without tick rounding. Both percentages are rounded to two decimals.",
+  "tickTable": "narrow",
+  "shapes": [
+    {
+      "id": "A",
+      "side": "up",
+      "baseYen": "7751",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "9251",
+      "day2LimitYen": "10755",
+      "day3OpenYen": "10845",
+      "lossBeyondMarginPct": "20.57",
+      "shareOfScenarioPct": "26.57"
+    },
+    {
+      "id": "B",
+      "side": "up",
+      "baseYen": "5784",
+      "day2BaseAdjustmentYen": "80",
+      "day1LimitYen": "6784",
+      "day2LimitYen": "7704",
+      "day3OpenYen": "8002",
+      "lossBeyondMarginPct": "21.06",
+      "shareOfScenarioPct": "37.48"
+    },
+    {
+      "id": "C",
+      "side": "up",
+      "baseYen": "508",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "608",
+      "day2LimitYen": "708",
+      "day3OpenYen": "693",
+      "lossBeyondMarginPct": "16.73",
+      "shareOfScenarioPct": "26.15"
+    },
+    {
+      "id": "D",
+      "side": "up",
+      "baseYen": "3623",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "4323",
+      "day2LimitYen": "5023",
+      "day3OpenYen": "6160",
+      "lossBeyondMarginPct": "50.70",
+      "shareOfScenarioPct": "83.50"
+    },
+    {
+      "id": "E",
+      "side": "up",
+      "baseYen": "2648.5",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "3149",
+      "day2LimitYen": "3849",
+      "day3OpenYen": "4100",
+      "lossBeyondMarginPct": "35.91",
+      "shareOfScenarioPct": "54.34"
+    },
+    {
+      "id": "F",
+      "side": "up",
+      "baseYen": "4461",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "5161",
+      "day2LimitYen": "6161",
+      "day3OpenYen": "7023",
+      "lossBeyondMarginPct": "41.74",
+      "shareOfScenarioPct": "74.48"
+    },
+    {
+      "id": "G",
+      "side": "down",
+      "baseYen": "7147",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "5647",
+      "day2LimitYen": "4647",
+      "day3OpenYen": "4927",
+      "lossBeyondMarginPct": "10.07",
+      "shareOfScenarioPct": "35.12"
+    },
+    {
+      "id": "H",
+      "side": "down",
+      "baseYen": "7769",
+      "day2BaseAdjustmentYen": "0",
+      "day1LimitYen": "6269",
+      "day2LimitYen": "5269",
+      "day3OpenYen": "5269",
+      "lossBeyondMarginPct": "12.87",
+      "shareOfScenarioPct": "40.00"
+    }
+  ]
+}

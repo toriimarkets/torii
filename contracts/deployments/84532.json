@@ -1,0 +1,26 @@
+{
+  "chainId": 84532,
+  "commit": "033ead972ff942d3c24fdc82431b15a1ab7317c0",
+  "contracts": {
+    "collateral": "0x261432BF7c6D5B35F881eC451F9a61E97749f6E4",
+    "limits": "0xb080ee4636BF70e6432743bE241736BE6BCbB04C",
+    "recon": "0xAbff83d6fA3E4094adC5d25494955ceAD0E4C3B3",
+    "settlement": "0xBcc10708885E3cBa9cC93b16384fd7aFA44FA10a",
+    "timelock": "0x8991A1886ECaff46E166cED9d9350D2c64d43ba3",
+    "vault": "0x3eC589485D2326164759B8add639C25FDF2842Dd"
+  },
+  "daySeconds": 1800,
+  "deployedAtBlock": 64334711,
+  "epoch": 1795788000,
+  "name": "Torii",
+  "operators": {
+    "admin": "0x418ef6cA5bB9967c83Ed4297A9C95Bfe974095eB",
+    "attestor": "0x74f6de5bc8d1972b9775843ce0167e41DB856026",
+    "deployer": "0x32d70E4BE70C522FA14FF5375d04744DEa11e5e5",
+    "deskSigner": "0xF153c4C3a42F1cBfDA39021766C4beDEe0c93d31",
+    "faucetOperator": "0xE2da32e78DC2F1FB41Ef087961d220B59Cd3B01a",
+    "guardian": "0xf07865a317C6d57AE39a2eb7332289adC41653C6",
+    "riskSigner": "0x3Ed97b0bB8beF6F67C590F22193a0501462d8cD0"
+  },
+  "sources": "sha256:0c01a41fb17e6aeb1888cf27319315c2be4610797385d99efa96ee7b77b454d0"
+}

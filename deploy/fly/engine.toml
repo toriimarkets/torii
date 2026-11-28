@@ -1,0 +1,51 @@
+# The engine: the open API, the books, and the desk signer's key.
+#
+# One of the five applications of the desk on its host. All five run the same image. The
+# application is named on the command line (--app), so this file fits whatever prefix the operator
+# chose: `pnpm host plan` prints every command with the names filled in, and `docs/OPERATIONS.md`
+# says what each does. Nothing here is a secret: a service is told those by `pnpm host secrets`.
+
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[processes]
+  app = "node services/stack/src/process/engine.ts"
+
+[env]
+  # The proxy in front of the open API names the caller in this header. The rate limits go by it, and so
+  # do the refusals that turn an address away and an address's share of what the desk may ask its node.
+  DESK_CLIENT_ADDRESS_HEADER = "fly-client-ip"
+
+# What the service writes down so that a restart loses nothing.
+[mounts]
+  source = "desk_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+# The open API: the only thing of the desk that the internet reaches. The engine's other port,
+# 8081, is for the risk kernel and for reconciliation, over the private network.
+[http_service]
+  internal_port = 8080
+  # The process of [processes] that serves it. The host refuses a service that names none.
+  processes = ["app"]
+  force_https = true
+  # A desk does not sleep. Nothing stops this machine, and a request does not start one that a
+  # person stopped.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "15s"
+    timeout = "5s"
+    method = "GET"
+    path = "/health"
+
+# Whenever the process ends, it is started again.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

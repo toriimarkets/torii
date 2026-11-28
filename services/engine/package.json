@@ -1,0 +1,26 @@
+{
+  "name": "@desk/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@desk/marketdata": "workspace:*",
+    "@desk/params": "workspace:*",
+    "@desk/relayer": "workspace:*",
+    "@desk/risk": "workspace:*",
+    "@desk/runtime": "workspace:*",
+    "@desk/sdk": "workspace:*",
+    "viem": "catalog:"
+  },
+  "devDependencies": {
+    "fast-check": "catalog:",
+    "vitest": "catalog:"
+  }
+}

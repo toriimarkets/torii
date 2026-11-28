@@ -1,0 +1,21 @@
+{
+  "name": "@desk/relayer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@desk/runtime": "workspace:*",
+    "@desk/sdk": "workspace:*",
+    "viem": "catalog:"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
+  }
+}

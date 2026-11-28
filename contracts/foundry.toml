@@ -1,0 +1,55 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+solc = "0.8.30"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+# One test plays two thousand actions in a row, and the coverage run, which compiles without the optimiser,
+# needs more gas for it than a test gets by default.
+gas_limit = 4000000000
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+]
+# The tests and the deployment script read the vectors and parameters that packages/params generates.
+# The deployment script writes the addresses it deployed to `deployments/`.
+fs_permissions = [
+    { access = "read", path = "../packages/params/vectors" },
+    { access = "read-write", path = "deployments" },
+]
+
+[fuzz]
+runs = 1000
+
+[invariant]
+runs = 48
+depth = 120
+# The handler's actions catch their own reverts. A revert that reaches the runner is a bug in the test.
+fail_on_revert = true
+
+[profile.ci.fuzz]
+runs = 5000
+
+[profile.ci.invariant]
+runs = 160
+depth = 200
+
+[fmt]
+line_length = 120
+sort_imports = true
+
+[lint]
+# The four below describe the design rather than find mistakes in it.
+#   block-timestamp         Time is `block.timestamp` on purpose: the chain produces several blocks a second.
+#   require-revert-in-loop  A batch is all or nothing.
+#   calls-loop              The same batches call the vault once per item.
+#   reentrancy-events       The contracts call only each other, a token fixed at deployment, and
+#                           signature checks that cannot write.
+exclude_lints = ["block-timestamp", "require-revert-in-loop", "calls-loop", "reentrancy-events"]
+
+[rpc_endpoints]
+base_sepolia = "${BASE_SEPOLIA_RPC_URL}"
+local = "http://127.0.0.1:8545"

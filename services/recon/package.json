@@ -1,0 +1,25 @@
+{
+  "name": "@desk/recon",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "forge build --root ../../contracts --quiet && vitest run"
+  },
+  "dependencies": {
+    "@desk/marketdata": "workspace:*",
+    "@desk/params": "workspace:*",
+    "@desk/runtime": "workspace:*",
+    "@desk/sdk": "workspace:*",
+    "viem": "catalog:"
+  },
+  "devDependencies": {
+    "@desk/contracts": "workspace:*",
+    "@desk/localchain": "workspace:*",
+    "vitest": "catalog:"
+  }
+}

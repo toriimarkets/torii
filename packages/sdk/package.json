@@ -1,0 +1,28 @@
+{
+  "name": "@desk/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts"
+  },
+  "scripts": {
+    "test": "forge build --root ../../contracts --quiet && vitest run",
+    "abis": "tsx scripts/generate-abis.ts",
+    "rpc:check": "tsx scripts/rpc-check.ts"
+  },
+  "dependencies": {
+    "@desk/params": "workspace:*",
+    "@desk/runtime": "workspace:*",
+    "@noble/curves": "catalog:",
+    "viem": "catalog:"
+  },
+  "devDependencies": {
+    "@desk/contracts": "workspace:*",
+    "fast-check": "catalog:",
+    "tsx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

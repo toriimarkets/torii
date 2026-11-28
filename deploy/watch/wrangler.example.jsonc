@@ -1,0 +1,19 @@
+// The outside watch (services/stack/src/outside-watch.ts): a Worker on a schedule that asks the desk's open API every
+// five minutes from outside the desk's host. Copy this file to wrangler.jsonc, which git ignores because it names the
+// host, and fill in the three places in angle brackets. docs/OPERATIONS.md, "The outside watch", has the commands.
+{
+  "name": "<prefix>-watch",
+  "main": "../../services/stack/src/outside-watch.ts",
+  "compatibility_date": "2026-11-01",
+  // Every five minutes. The host runs a schedule in UTC.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // What the watch has said, so that it says a thing once, and again only after three hours.
+  "kv_namespaces": [
+    { "binding": "WATCH", "id": "<the id that wrangler kv namespace create printed>" },
+  ],
+  // The open API. It is no secret, but it names the host.
+  "vars": { "DESK_API_URL": "https://<prefix>-engine.fly.dev" },
+  // The watch has no address of its own: it only runs on its schedule.
+  "workers_dev": false,
+  "preview_urls": false,
+}

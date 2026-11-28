@@ -1,0 +1,48 @@
+packages:
+  - 'contracts'
+  - 'packages/*'
+  - 'services/*'
+  - 'apps/*'
+  - 'scripts'
+
+# One version of each shared dependency for every package.
+catalog:
+  # TypeScript 6.0 is the newest line that typescript-eslint accepts.
+  typescript: 6.0.3
+  tsx: 4.23.15
+  vitest: 5.1.0
+  fast-check: 4.10.2
+  eslint: 10.15.0
+  '@eslint/js': 10.0.1
+  typescript-eslint: 8.72.2
+  globals: 17.14.0
+  prettier: 3.10.1
+  '@types/node': 22.20.5
+  # Chain access and EIP-712 signing for the services. A release that has been out for two weeks.
+  viem: 2.57.13
+  # The curve code viem itself uses, at the version viem pins. The services recover a signer with it
+  # directly: viem's own function loads it on first use and waits for that.
+  '@noble/curves': 1.9.1
+  # The stream of the open API. The version viem already brings, and its types.
+  ws: 8.21.0
+  '@types/ws': 8.18.1
+  # The web app: a static site that is a client of the open API.
+  react: 19.3.1
+  react-dom: 19.3.1
+  '@types/react': 19.3.0
+  '@types/react-dom': 19.3.0
+  vite: 8.3.8
+  '@vitejs/plugin-react': 6.3.0
+  wagmi: 3.7.11
+  '@tanstack/react-query': 5.107.1
+  # The two typefaces, as files of our own: no request to a font service.
+  '@fontsource-variable/newsreader': 5.3.0
+  '@fontsource-variable/schibsted-grotesk': 5.3.0
+
+# No dependency runs an install script. esbuild (used by tsx and vitest) works without its script.
+allowBuilds:
+  esbuild: false
+
+minimumReleaseAgeExclude:
+  - '@eslint/config-array@0.23.6'
+  - eslint@10.15.0

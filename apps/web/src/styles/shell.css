@@ -1,0 +1,171 @@
+/* The page: a notice, a masthead, and the page itself, all on one sheet. */
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--s2) var(--s5);
+  background: var(--paper-well);
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.masthead {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: end;
+  gap: var(--s6);
+  padding: var(--s4) var(--s5) var(--s3);
+  border-bottom: 1.5px solid var(--ink);
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  line-height: 1;
+}
+.wordmark-mark {
+  width: 34px;
+  height: 21px;
+}
+
+.pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pages a {
+  display: inline-block;
+  padding-bottom: 2px;
+  color: var(--ink-soft);
+  font-size: var(--text-m);
+  text-decoration: none;
+  border-bottom: 1.5px solid transparent;
+}
+.pages a:hover {
+  color: var(--ink);
+}
+.pages a[aria-current='page'] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.clock {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: var(--s3);
+  align-items: baseline;
+  justify-items: end;
+}
+.clock .label {
+  grid-column: 1 / -1;
+}
+.clock-time {
+  font-size: var(--text-l);
+  font-weight: 500;
+}
+.clock-phase {
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+
+.wallet {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+button.quiet {
+  padding: var(--s2) var(--s3);
+  background: transparent;
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+  font-size: var(--text-s);
+}
+button.quiet:hover:not(:disabled) {
+  background: var(--paper-well);
+}
+button.quiet:disabled {
+  color: var(--ink-faint);
+  border-color: var(--rule);
+}
+
+button.link {
+  padding: 0;
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+main {
+  flex: 1;
+}
+/* The page is given the focus by the link that skips to it. It shows no ring of its own. */
+main:focus {
+  outline: none;
+}
+/* Out of sight until the keyboard reaches it. */
+.skip {
+  position: absolute;
+  top: var(--s2);
+  left: var(--s2);
+  z-index: 10;
+  padding: var(--s2) var(--s3);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--text-s);
+  text-decoration: none;
+  transform: translateY(-300%);
+}
+.skip:focus-visible {
+  transform: none;
+  outline-color: var(--paper);
+  outline-offset: -4px;
+}
+
+.empty {
+  padding: var(--s7) var(--s5);
+  color: var(--ink-soft);
+  font-family: var(--font-display);
+  font-size: var(--text-l);
+}
+
+@media (max-width: 900px) {
+  .masthead {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: var(--s3) var(--s4);
+  }
+  .masthead nav {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .pages {
+    gap: var(--s4);
+  }
+  .clock {
+    grid-column: 1;
+    grid-row: 2;
+    justify-items: start;
+  }
+  .wallet {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
