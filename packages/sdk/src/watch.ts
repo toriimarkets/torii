@@ -13,7 +13,59 @@ const PASSED_KEPT = 20
  * again at most twenty times in ten minutes, however many blocks a node refuses.
  */
 const PASSES_SAID_EVERY_MS = 30_000
-/** Each contract of the desk, with its events: a block that cannot be read whole is read a contract, or an event, at a time. */
+/** How many requests for pieces of a refused stretch a watch has on their way at once. */
+const ASKED_AT_ONCE = 4
+/** Into how many parts a refused stretch is cut at a time: three steps take two hundred blocks down to one. */
+const PARTS = 8n
+/** How long a watch waits before it asks again for what a node refused for its load: twice as long each time, up to the most. */
+const BACKOFF_FIRST_MS = 500
+const BACKOFF_MOST_MS = 8_000
+/** How long a look waits on a node's load in all before it ends: the next look goes on from the same block. */
+const WAITED_IN_A_LOOK_MS = 60_000
+/** A refusal for the size of an answer, by the services' client or by the node: the one refusal a stretch is read narrower for. */
+const SIZE =
+  /too large|size limit|response size|max(?:imum)? results|more than \d+ results|too many results|results? exceed/i
+/** A refusal for the node's load: asked again a little later, and never read narrower for. */
+const LOAD = /too many requests|rate.?limit|request limit|limit reached/i
+
+/** An error and what caused it, the error first. */
+function chainOf(error: unknown): unknown[] {
+  const chain: unknown[] = []
+  let current: unknown = error
+  while (current !== undefined && current !== null && chain.length < 10) {
+    chain.push(current)
+    current = typeof current === 'object' ? (current as { cause?: unknown }).cause : undefined
+  }
+  return chain
+}
+
+const textOf = (one: unknown): string => {
+  if (typeof one !== 'object' || one === null) return String(one)
+  const { shortMessage, details, message } = one as Record<string, unknown>
+  return [shortMessage, details, message].filter((part) => typeof part === 'string').join(' ')
+}
+
+/** Whether a request failed because the answer was too large to send or to take. */
+function refusedForSize(error: unknown): boolean {
+  return chainOf(error).some(
+    (one) =>
+      (one as { name?: unknown }).name === 'ResponseBodyTooLargeError' || SIZE.test(textOf(one)),
+  )
+}
+
+/** Whether a node refused a request for its load: HTTP 429, or a rate limit by its code or its words. */
+function refusedForLoad(error: unknown): boolean {
+  return chainOf(error).some((one) => {
+    const { status, code } = (typeof one === 'object' && one !== null ? one : {}) as Record<
+      string,
+      unknown
+    >
+    return (
+      status === 429 || code === 429 || code === -32005 || code === -32007 || LOAD.test(textOf(one))
+    )
+  })
+}
+/** Each contract of the desk, with its events: a stretch that cannot be read whole is read a contract, or an event, at a time. */
 const PIECES = (
   [
     ['settlement', settlementAbi],
@@ -29,6 +81,50 @@ const PIECES = (
 }))
 
 type Parsed = ReturnType<typeof parseEventLogs<typeof ABI>>[number]
+
+type Name = (typeof PIECES)[number]['name']
+/** A request for a piece of a stretch: of some contracts, and of some kinds of event of one, or of every kind. */
+interface Ask {
+  readonly names: readonly Name[]
+  readonly kinds?: readonly AbiEvent[]
+}
+/** Every contract, every kind: a stretch, or a part of one, asked for whole. */
+const EVERYTHING: Ask = { names: PIECES.map((piece) => piece.name) }
+/** What a stretch read by pieces held: its logs, and for each block what of it could not be read. */
+interface Read {
+  readonly logs: Log[]
+  readonly unread: Map<bigint, Set<string>>
+}
+
+const unreadOf = (read: Read, block: bigint): Set<string> => {
+  const known = read.unread.get(block)
+  if (known) return known
+  const fresh = new Set<string>()
+  read.unread.set(block, fresh)
+  return fresh
+}
+
+/** `from` to `to` cut into at most `PARTS` stretches of blocks next to each other, as even as they come. */
+function partsOf(from: bigint, to: bigint): (readonly [bigint, bigint])[] {
+  const blocks = to - from + 1n
+  const count = blocks < PARTS ? blocks : PARTS
+  const parts: (readonly [bigint, bigint])[] = []
+  let start = from
+  for (let index = 0n; index < count; index += 1n) {
+    const size = blocks / count + (index < blocks % count ? 1n : 0n)
+    parts.push([start, start + size - 1n])
+    start += size
+  }
+  return parts
+}
+
+/** Logs in the order of the chain: by block, and in a block by their index. */
+const inChainOrder = (one: Log, other: Log): number => {
+  const a = one.blockNumber ?? 0n
+  const b = other.blockNumber ?? 0n
+  if (a !== b) return a < b ? -1 : 1
+  return (one.logIndex ?? 0) - (other.logIndex ?? 0)
+}
 
 /** An event of one of the desk's contracts, with the contract that emitted it. */
 export type DeskEvent = Parsed & {
@@ -99,12 +195,17 @@ export interface WatchCursor {
  *
  * A node may refuse the logs of a stretch for good: an answer too large to send, or to take, which the client the
  * services use refuses beyond a set size. Anybody can make a block heavy with events of the vault. A stretch that
- * the node does not answer for is read in two halves, and each half that fails in two again, down to a single
- * block. A single block that is refused is read a contract at a time, and a contract that is refused while another
- * one of the same block is served, an event at a time. What still cannot be read, while the node serves the logs of
- * a block it served before, the watch goes past: what was read of the block is handed out, the block and what could
- * not be read are kept to say (`passed`), and whoever listens is told (`onPassed`) at once, or, within half a minute
- * of the last time, when that half minute is over: once for however many blocks.
+ * the node does not answer for whole is read a contract at a time, a contract that is refused a kind of event at a
+ * time, and a kind that is refused by parts of the stretch, eight at a time, down to the blocks that hold too much of
+ * it; a kind refused for a block is asked for alone from then on, and the rest of its contract apart. A stretch that
+ * is refused whatever is asked of it is read by its parts, whole, down to the blocks it is refused for. Four requests
+ * are on their way at once. Only a refusal for the size of an answer is read narrower: what the node refuses for its
+ * load is asked for again a little later, one request at a time from then on, and any other failure ends the look,
+ * which the next one begins again from the same block. What still cannot be read, while the node serves the logs of
+ * a block it served before,
+ * the watch goes past: everything else of the stretch is handed out, each block and what of it could not be read are
+ * kept to say (`passed`), and whoever listens is told (`onPassed`) at once, or, within half a minute of the last
+ * time, when that half minute is over: once for however many blocks.
  * Whoever keeps what the events would have told of reads it again from the chain. A node that serves no logs at all
  * is waited for: one request for a block it served before tells, and nothing is read narrower or passed for it.
  */
@@ -127,6 +228,19 @@ export class ChainWatch {
   #passSaidAtMs = Number.NEGATIVE_INFINITY
   /** Set while whoever listens is to be told when the half minute is over. */
   #passTimer: unknown
+  /** Kinds of event of each contract that the node refused for a block, which a refused stretch asks for alone. */
+  readonly #heavy = new Map<Name, Set<string>>()
+  /** Requests for pieces on their way, and those waiting for their turn. */
+  #asking = 0
+  readonly #waiting: (() => void)[] = []
+  /** The look under way, by its number, and the last look a request of which failed other than for its size. */
+  #lookNumber = 0
+  #spoilt = -1
+  /** Whether the node refused a request for its load in the look under way: one request at a time from then on. */
+  #limited = false
+  #backoffMs = BACKOFF_FIRST_MS
+  /** How long the look under way has waited on the node's load. */
+  #waitedMs = 0
   readonly #maxRange: bigint
   readonly #blockMs: number
   /** The first block not read yet. */
@@ -224,13 +338,17 @@ export class ChainWatch {
   async #look(): Promise<void> {
     const { client, scheduler } = this.#o
     const now = scheduler.now()
+    this.#lookNumber += 1
+    this.#limited = false
+    this.#waitedMs = 0
+    this.#backoffMs = BACKOFF_FIRST_MS
     if (this.#anchor) {
       // How far the latest block may be by now: a little faster than the chain's pace, to be on the safe side.
       const since = BigInt(Math.ceil(((now - this.#anchor.atMs) * 11) / (this.#blockMs * 10))) + 2n
       if (this.#anchor.block + since - this.#next < this.#maxRange) {
         let logs: Log[] | undefined
         try {
-          logs = await scheduler.track(
+          logs = await this.#patiently(() =>
             client.getLogs({ address: this.#addresses, fromBlock: this.#next, toBlock: 'latest' }),
           )
         } catch {
@@ -247,7 +365,7 @@ export class ChainWatch {
       }
     }
     // The exact way: up to a block that is known to exist, a stretch at a time.
-    const latest = await scheduler.track(client.getBlockNumber({ cacheTime: 0 }))
+    const latest = await this.#patiently(() => client.getBlockNumber({ cacheTime: 0 }))
     this.#servesNow = false
     while (this.#next <= latest) {
       const toBlock =
@@ -258,21 +376,32 @@ export class ChainWatch {
     this.#readAtMs = now
   }
 
-  /** Reads the logs of `from` to `to`, and of a stretch that the node does not answer for, its two halves. */
+  /**
+   * Reads the logs of `from` to `to`. A stretch that the node does not answer for whole is read by pieces (`#pieces`):
+   * everything of it that the node serves is handed out, and what it will not serve, block by block, is gone past.
+   */
   async #stretch(from: bigint, to: bigint): Promise<void> {
     let logs: Log[]
     try {
       logs = await this.#logs(from, to)
     } catch (error) {
-      // A node that serves no logs at all is waited for: the look ends here, and the next one reads from the same block.
+      // Only a refusal for the answer's size is read by pieces. Anything else ends the look, and the next one asks again
+      // from the same block: a node that serves no logs at all is waited for, and one that sheds load is asked later.
+      if (!refusedForSize(error)) throw error
       if (!(await this.#serves(from))) throw error
-      if (from === to) {
-        await this.#single(from, error)
-        return
+      const read: Read = { logs: [], unread: new Map() }
+      await this.#pieces(from, to, read)
+      // Before anything is gone past: does the node serve logs at all just now? A block it served whole says.
+      if (read.unread.size > 0) await this.#stillServes(from, error)
+      this.#hand(read.logs.sort(inChainOrder))
+      for (const [block, what] of [...read.unread].sort(([one], [other]) =>
+        one < other ? -1 : 1,
+      )) {
+        this.#record(block, error, [...what])
       }
-      const middle = from + (to - from) / 2n
-      await this.#stretch(from, middle)
-      await this.#stretch(middle + 1n, to)
+      this.#next = to + 1n
+      this.#keep()
+      this.#sayPassed()
       return
     }
     this.#next = to + 1n
@@ -282,7 +411,7 @@ export class ChainWatch {
 
   /** A request for the logs of `from` to `to`. A stretch the node answers for is one it serves. */
   async #logs(from: bigint, to: bigint): Promise<Log[]> {
-    const logs = await this.#o.scheduler.track(
+    const logs = await this.#patiently(() =>
       this.#o.client.getLogs({ address: this.#addresses, fromBlock: from, toBlock: to }),
     )
     this.#served = to
@@ -292,12 +421,12 @@ export class ChainWatch {
 
   /**
    * Whether the node serves logs at all just now: it has in this look, or it serves the logs of a block it served before,
-   * asked for once. Only for a node that serves others is a stretch it refuses read narrower.
+   * asked for once. Only for a node that serves others is a stretch it refuses read by pieces.
    */
   async #serves(from: bigint): Promise<boolean> {
     if (this.#servesNow) return true
-    const served = this.#served ?? (from > 0n ? from - 1n : undefined)
-    if (served === undefined || served >= from) return false
+    const served = this.#servedBefore(from)
+    if (served === undefined) return false
     try {
       await this.#logs(served, served)
       return true
@@ -307,81 +436,206 @@ export class ChainWatch {
   }
 
   /**
-   * A block whose logs the node would not serve whole: read a contract at a time, and a contract that is refused while
-   * another is served, an event at a time. What cannot be read is gone past while the node serves the logs of a block
-   * it served before. Otherwise the look ends here, and the next one asks again.
+   * A block before `from` that the node served whole, to ask for again: the one kept as served, or the block before
+   * `from`. Never one at or after `from`: that part of the chain is still to be read.
    */
-  async #single(block: bigint, first: unknown): Promise<void> {
-    const logs: Log[] = []
-    const refused: (typeof PIECES)[number][] = []
-    for (const piece of PIECES) {
-      try {
-        logs.push(...(await this.#piece(block, piece.name)))
-      } catch {
-        refused.push(piece)
-      }
-    }
-    const unread: string[] = []
-    if (refused.length === PIECES.length) {
-      // The block is refused whatever is asked of it: event by event would be refused as well.
-      unread.push(...refused.map((piece) => piece.name))
-    } else {
-      for (const piece of refused) {
-        for (const event of piece.events) {
-          try {
-            logs.push(...(await this.#piece(block, piece.name, event)))
-          } catch {
-            unread.push(`${piece.name} ${event.name}`)
-          }
-        }
-      }
-    }
-    logs.sort((one, other) => (one.logIndex ?? 0) - (other.logIndex ?? 0))
-    if (unread.length === 0) {
-      this.#read(block, logs)
-      return
-    }
-    // Before anything is gone past: does the node serve logs at all? A block it served before says.
-    const served = this.#served ?? (block > 0n ? block - 1n : undefined)
-    if (served === undefined || served >= block) throw first
+  #servedBefore(from: bigint): bigint | undefined {
+    if (this.#served !== undefined && this.#served < from) return this.#served
+    return from > 0n ? from - 1n : undefined
+  }
+
+  /** Throws `error` unless the node serves the logs of a block it served whole before, asked for now. */
+  async #stillServes(from: bigint, error: unknown): Promise<void> {
+    const served = this.#servedBefore(from)
+    if (served === undefined) throw error
     try {
       await this.#logs(served, served)
     } catch {
       // It serves none at this moment: the watch waits for it, and passes nothing.
-      throw first
+      throw error
     }
-    this.#hand(logs)
-    this.#pass(block, first, unread)
   }
 
-  /** The logs of one contract in one block, or of one of its events. */
-  async #piece(
-    block: bigint,
-    name: (typeof PIECES)[number]['name'],
-    event?: AbiEvent,
-  ): Promise<Log[]> {
-    const address = this.#o.deployment.contracts[name]
-    return this.#o.scheduler.track(
-      event
-        ? this.#o.client.getLogs({
-            address,
-            event,
-            fromBlock: block,
-            toBlock: block,
-            strict: false,
-          })
-        : this.#o.client.getLogs({ address, fromBlock: block, toBlock: block }),
+  /**
+   * A stretch refused whole, read a contract at a time. Of a contract with kinds of event known to be too heavy, the other
+   * kinds are asked for together and each heavy one alone. If every one of those is refused, the stretch is refused
+   * whatever is asked of it: it is read by its parts, whole, down to the blocks it is refused for. Otherwise a contract
+   * that is refused is read a kind at a time, and a kind that is refused by parts of the stretch, down to the blocks that
+   * hold too much of it: only those blocks' events of that kind are left unread.
+   */
+  async #pieces(from: bigint, to: bigint, read: Read): Promise<void> {
+    const asks = PIECES.flatMap(({ name, events }): Ask[] => {
+      const heavy = this.#heavy.get(name)
+      if (!heavy || heavy.size === 0) return [{ names: [name] }]
+      const others = events.filter((event) => !heavy.has(event.name))
+      return [
+        ...(others.length > 0 ? [{ names: [name], kinds: others }] : []),
+        ...events
+          .filter((event) => heavy.has(event.name))
+          .map((event) => ({ names: [name], kinds: [event] })),
+      ]
+    })
+    const answers = await Promise.all(asks.map((ask) => this.#ask(ask, from, to)))
+    const refused = asks.filter((_, index) => answers[index] === undefined)
+    for (const answer of answers) if (answer) read.logs.push(...answer)
+    if (refused.length === 0) return
+    if (refused.length === asks.length) {
+      if (from === to) {
+        // Refused whatever is asked of it, even a contract at a time: event by event would be refused as well.
+        for (const { name } of PIECES) unreadOf(read, from).add(name)
+        return
+      }
+      await Promise.all(partsOf(from, to).map(([one, other]) => this.#whole(one, other, read)))
+      return
+    }
+    await Promise.all(refused.map((ask) => this.#byKind(ask, from, to, read)))
+  }
+
+  /** A part of a stretch that was refused whatever was asked of it: whole, and if that is refused, by its parts. */
+  async #whole(from: bigint, to: bigint, read: Read): Promise<void> {
+    const answer = await this.#ask(EVERYTHING, from, to)
+    if (answer) {
+      read.logs.push(...answer)
+      return
+    }
+    if (from === to) {
+      await this.#pieces(from, to, read)
+      return
+    }
+    await Promise.all(partsOf(from, to).map(([one, other]) => this.#whole(one, other, read)))
+  }
+
+  /** A contract refused over a stretch, or several kinds of it: a kind at a time. */
+  async #byKind(ask: Ask, from: bigint, to: bigint, read: Read): Promise<void> {
+    const [name] = ask.names
+    if (name === undefined) return
+    const kinds = ask.kinds ?? PIECES.find((piece) => piece.name === name)?.events ?? []
+    if (kinds.length === 0) {
+      unreadOf(read, from).add(name)
+      return
+    }
+    if (kinds.length === 1) {
+      await this.#byParts({ names: [name], kinds }, from, to, read)
+      return
+    }
+    await Promise.all(
+      kinds.map(async (kind) => {
+        const one: Ask = { names: [name], kinds: [kind] }
+        const answer = await this.#ask(one, from, to)
+        if (answer) read.logs.push(...answer)
+        else await this.#byParts(one, from, to, read)
+      }),
     )
   }
 
-  /** A block read whole, or piece by piece: its logs are handed out and the watch reads on after it. */
-  #read(block: bigint, logs: readonly Log[]): void {
-    this.#next = block + 1n
-    this.#hand(logs)
-    this.#keep()
+  /** One kind of one contract, refused over a stretch: by its parts, down to the blocks that hold too much of it. */
+  async #byParts(ask: Ask, from: bigint, to: bigint, read: Read): Promise<void> {
+    const [name] = ask.names
+    const [kind] = ask.kinds ?? []
+    if (name === undefined || kind === undefined) return
+    if (from === to) {
+      unreadOf(read, from).add(`${name} ${kind.name}`)
+      // Known from now on: a stretch this kind is refused in asks for it alone, and for the rest of the contract apart.
+      const heavy = this.#heavy.get(name) ?? new Set<string>()
+      heavy.add(kind.name)
+      this.#heavy.set(name, heavy)
+      return
+    }
+    await Promise.all(
+      partsOf(from, to).map(async ([one, other]) => {
+        const answer = await this.#ask(ask, one, other)
+        if (answer) read.logs.push(...answer)
+        else await this.#byParts(ask, one, other, read)
+      }),
+    )
   }
 
-  #pass(block: bigint, error: unknown, unread: readonly string[]): void {
+  /**
+   * One request for a piece of a stretch, in turn with the others: its logs, or undefined if the node refused it for its
+   * size. Any other failure ends the look, and no request of it is sent after it. A part served whole is not kept as the
+   * block served: the watch's place is still at the start of the stretch.
+   */
+  async #ask(ask: Ask, from: bigint, to: bigint): Promise<Log[] | undefined> {
+    const look = this.#lookNumber
+    await this.#turn()
+    try {
+      if (this.#spoilt === look) throw new Error('the look ended: a request of it had failed')
+      const logs = await this.#patiently(() => this.#request(ask, from, to))
+      this.#servesNow = true
+      return logs
+    } catch (error) {
+      if (refusedForSize(error)) return undefined
+      this.#spoilt = look
+      throw error
+    } finally {
+      this.#turnDone()
+    }
+  }
+
+  /**
+   * A request, asked again while the node refuses it for its load: after half a second, then twice as long each time up
+   * to eight; from the first such refusal on, one request at a time for the rest of the look. A look that has waited a
+   * minute in all on the node's load ends, and the next one goes on from the same block.
+   */
+  async #patiently<T>(work: () => Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        const answer = await this.#o.scheduler.track(work())
+        this.#backoffMs = BACKOFF_FIRST_MS
+        return answer
+      } catch (error) {
+        if (refusedForSize(error) || !refusedForLoad(error)) throw error
+        this.#limited = true
+        const waitMs = this.#backoffMs
+        if (this.#waitedMs + waitMs > WAITED_IN_A_LOOK_MS) throw error
+        this.#waitedMs += waitMs
+        this.#backoffMs = Math.min(this.#backoffMs * 2, BACKOFF_MOST_MS)
+        await this.#o.scheduler.sleep(waitMs)
+      }
+    }
+  }
+
+  #request(ask: Ask, from: bigint, to: bigint): Promise<Log[]> {
+    const { client, deployment } = this.#o
+    const addresses = ask.names.map((name) => deployment.contracts[name])
+    const address = addresses.length === 1 ? addresses[0] : addresses
+    const range = { fromBlock: from, toBlock: to }
+    const [kind] = ask.kinds ?? []
+    if (ask.kinds === undefined || kind === undefined) return client.getLogs({ address, ...range })
+    if (ask.kinds.length === 1) {
+      return client.getLogs({ address, event: kind, ...range, strict: false })
+    }
+    return client.getLogs({ address, events: ask.kinds, ...range, strict: false })
+  }
+
+  /**
+   * Waits until fewer requests for pieces are on their way than may be: `ASKED_AT_ONCE`, or one once the node has refused
+   * a request of the look for its load.
+   */
+  #turn(): Promise<void> {
+    return new Promise((resolve) => {
+      this.#waiting.push(resolve)
+      this.#letIn()
+    })
+  }
+
+  #turnDone(): void {
+    this.#asking -= 1
+    this.#letIn()
+  }
+
+  #letIn(): void {
+    const most = this.#limited ? 1 : ASKED_AT_ONCE
+    while (this.#asking < most) {
+      const next = this.#waiting.shift()
+      if (!next) return
+      this.#asking += 1
+      next()
+    }
+  }
+
+  /** Keeps a block gone past, and says so in the log; whoever listens is told once the stretch is written down. */
+  #record(block: bigint, error: unknown, unread: readonly string[]): void {
     const { scheduler, logger } = this.#o
     const said =
       error instanceof Error ? (error.message.split('\n')[0] ?? error.name) : String(error)
@@ -392,9 +646,6 @@ export class ChainWatch {
       { block, error: said, unread },
     )
     if (this.#passPending === undefined || block > this.#passPending) this.#passPending = block
-    this.#next = block + 1n
-    this.#keep()
-    this.#sayPassed()
   }
 
   /**

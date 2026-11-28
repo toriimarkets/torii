@@ -2987,7 +2987,9 @@ export class Engine implements ForcedExecutor {
     // A client who left through the escape hatch while the engine was away is in the chain's events: they
     // are read first, and again at every look while the books do not balance.
     for (let look = 0; this.#running; look += 1) {
-      await this.lookForExits().catch(() => undefined)
+      // Waited for half a minute at the most, whether the reading fails or is only slow: the books are held against
+      // the chain's own counts all the same, and an engine whose events are slow still finishes starting.
+      await settledWithin(scheduler, this.lookForExits(), EVENTS_WAITED_MS)
       const off = await this.#outOfBalance().catch(() => null)
       if (off?.length === 0) break
       if (off && look % 12 === 2) {

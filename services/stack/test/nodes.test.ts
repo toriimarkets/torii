@@ -186,6 +186,18 @@ describe('the reads, the events and what a sender asks, each from its own node',
     await expect(nodes.sends.call(call)).rejects.toThrow(/exceeded the size limit/)
   })
 
+  it('asks for an answer too large once, and for one the node was too busy to give twice', async () => {
+    const { nodes, answers, of } = twoNodes()
+    answers.open.set('eth_getLogs', { padded: 8 * 1024 * 1024 + 1 })
+    await expect(nodes.events.getLogs({ fromBlock: 1n, toBlock: 2n })).rejects.toThrow(
+      /exceeded the size limit/,
+    )
+    expect(of('open')).toEqual(['eth_getLogs'])
+    answers.open.set('eth_getLogs', { status: 503 })
+    await expect(nodes.events.getLogs({ fromBlock: 1n, toBlock: 2n })).rejects.toThrow()
+    expect(of('open')).toEqual(['eth_getLogs', 'eth_getLogs', 'eth_getLogs'])
+  })
+
   it('gives up on a request that a node takes and never answers after ten seconds a try, two tries', async () => {
     vi.useFakeTimers()
     try {

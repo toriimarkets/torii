@@ -91,6 +91,68 @@ const REQUEST_TIMEOUT_MS = 10_000
  */
 const MOST_ANSWER_BYTES = 8 * 1024 * 1024
 
+/**
+ * The code of the error with which an answer too large is refused. The client asks again for what failed by the node's
+ * load or the network, and not for an error with a code of its own: the same answer would be as large the second time.
+ */
+export const ANSWER_TOO_LARGE = -32_012
+
+/**
+ * A fetch that takes an answer of at most `most` bytes, and refuses a larger one before it is taken whole, with a node's
+ * error of its own (`ANSWER_TOO_LARGE`). The client asks for it once: a second try would fetch as much again for nothing.
+ */
+export function boundedFetch(fetchFn: typeof fetch, most: number): typeof fetch {
+  return async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const response = await fetchFn(input, init)
+    const declared = Number(response.headers.get('content-length'))
+    if (response.body === null || (declared > 0 && declared <= most)) return response
+    if (declared > most) {
+      await response.body.cancel().catch(() => undefined)
+      return tooLarge(init, most)
+    }
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > most) {
+        await reader.cancel().catch(() => undefined)
+        return tooLarge(init, most)
+      }
+      chunks.push(value)
+    }
+    return new Response(new Blob(chunks), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: { 'content-type': response.headers.get('content-type') ?? 'application/json' },
+    })
+  }
+}
+
+/** The answer that stands for one larger than the services take: an error of the request it answers. */
+function tooLarge(init: RequestInit | undefined, most: number): Response {
+  let id: unknown = null
+  try {
+    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { id?: unknown }
+    id = body.id ?? null
+  } catch {
+    // Not a request of one call: the client takes the error all the same.
+  }
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: ANSWER_TOO_LARGE,
+        message: `the answer exceeded the size limit the services take, ${String(most)} bytes`,
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )
+}
+
 export function nodeClients(options: NodeClientsOptions): NodeClients {
   const { chain, rpcUrl, publicUrl, onRequest, onRequestApart, fetchFn } = options
   const transportOf = (url: string, counted: (() => void) | undefined): Transport =>
@@ -99,13 +161,13 @@ export function nodeClients(options: NodeClientsOptions): NodeClients {
       retryCount: 1,
       // A try that has no answer in ten seconds fails: no request holds anything up for longer than two of them.
       timeout: REQUEST_TIMEOUT_MS,
-      // An answer larger than this is refused by the client before it is taken whole, as a node refuses one: the watch
-      // then reads the stretch narrower, a block by contract and by event, and goes past what it cannot read.
+      // An answer larger than this is refused before it is taken whole, as a node refuses one, and it is not asked for
+      // again: the watch then reads the stretch by pieces, and goes past what it cannot read.
       maxResponseBodySize: MOST_ANSWER_BYTES,
       onFetchRequest: () => {
         counted?.()
       },
-      ...(fetchFn ? { fetchFn } : {}),
+      fetchFn: boundedFetch(fetchFn ?? fetch, MOST_ANSWER_BYTES),
     })
   const plan = transportOf(rpcUrl, onRequest)
   const sends = createPublicClient({ chain, transport: plan })

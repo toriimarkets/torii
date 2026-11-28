@@ -6,12 +6,18 @@ import {
   type OvernightRates,
   type Px,
 } from '@desk/params'
+import { settledWithin } from '@desk/runtime'
 import { hashInterest, type InterestItem } from '@desk/sdk'
 import type { Hex } from 'viem'
 import type { Books } from './books.ts'
 import type { EngineOptions } from './engine.ts'
 
 const FX_SYMBOL = 1
+/**
+ * How long the charge of a night waits for the chain's events to be read up to now, whether the reading fails or is only
+ * slow. Then it goes on from every position the engine knows, read again.
+ */
+const EVENTS_WAITED_MS = 30_000
 const BY_ID = new Map(INSTRUMENTS.map((instrument) => [BigInt(instrument.id), instrument]))
 /** One transaction carries the interest of this many positions. */
 /**
@@ -151,7 +157,8 @@ export class Financing {
    * `refused` when the risk kernel or the contract said no.
    */
   async #charge(today: number): Promise<'done' | 'wait' | 'refused'> {
-    const { reader, positions, view, risk, relay, calls, domains, deskKey, logger } = this.#o
+    const { reader, positions, view, risk, relay, calls, domains, deskKey, logger, scheduler } =
+      this.#o
     // Nothing was carried into the first day.
     if (today === 0) return 'done'
     // The risk kernel signs for a day whose bands it has set.
@@ -160,8 +167,18 @@ export class Financing {
     const fxPx = view.mark(FX_SYMBOL).px
     if (fxPx === null) return 'wait'
 
-    // The whole book as the chain has it at this moment: the events are read up to now first.
-    const open = await positions.open(reader, true)
+    // The whole book as the chain has it at this moment: the events are read up to now first, for half a minute at the
+    // most, whether the reading fails or is only slow. Then every position the engine knows is read again: a night is
+    // charged on its day, whatever the node of the events does.
+    const looked = await settledWithin(scheduler, positions.sync(), EVENTS_WAITED_MS)
+    if (looked.outcome !== 'done') {
+      logger.warn(
+        "the night's interest is charged without the latest events: from every position known, read again now",
+        { day: today, looked: looked.outcome },
+      )
+      positions.everythingChanged()
+    }
+    const open = await positions.open(reader)
     const clientShort = new Map<bigint, bigint>()
     for (const { symbolId, position } of open) {
       if (position.size < 0n) {

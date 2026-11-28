@@ -80,17 +80,31 @@ interface Asked {
 }
 
 /**
- * A node of the events whose latest block is `latest`, holding `logs`. It refuses every request `refuses` names, and
- * writes down each request it gets, and whether it answered. A request for one contract, or for one event of it, is
- * answered with that contract's logs, or that event's, as a node does.
+ * A node of the events whose latest block is `latest`, holding `logs`. It refuses every request `refuses` names: as too
+ * large when it says `true`, and with the error it gives otherwise. It writes down each request it gets, whether it
+ * answered, and how many requests were on their way when it came. A request for one contract, or for one event of it, is
+ * answered with that contract's logs, or that event's, as a node does. With `later`, an answer comes a turn later.
  */
 function nodeOf(
   latest: bigint | (() => bigint),
-  refuses: (asked: Asked) => boolean,
+  refuses: (asked: Asked) => boolean | Error,
   logs: readonly Log[] = [],
+  { later = false }: { readonly later?: boolean } = {},
 ) {
   const latestNow = (): bigint => (typeof latest === 'bigint' ? latest : latest())
-  const asked: (Asked & { readonly served: boolean })[] = []
+  const asked: (Asked & { readonly served: boolean; readonly onTheirWay: number })[] = []
+  let onTheirWay = 0
+  const inTime = <T>(answer: () => Promise<T>): Promise<T> => {
+    if (!later) return answer()
+    onTheirWay += 1
+    return new Promise<void>((resolve) => {
+      setImmediate(resolve)
+    })
+      .then(answer)
+      .finally(() => {
+        onTheirWay -= 1
+      })
+  }
   const client = {
     getBlockNumber: () => Promise.resolve(latestNow()),
     getLogs: ({
@@ -113,20 +127,23 @@ function nodeOf(
         ...(one === undefined ? {} : { address: one }),
         ...(topic === undefined ? {} : { topic }),
       }
-      const served = !refuses(request)
-      asked.push({ ...request, served })
-      return served
-        ? Promise.resolve(
-            logs.filter(
-              (log) =>
-                log.blockNumber !== null &&
-                log.blockNumber >= fromBlock &&
-                log.blockNumber <= to &&
-                (one === undefined || log.address.toLowerCase() === one) &&
-                (topic === undefined || log.topics[0] === topic),
-            ),
-          )
-        : Promise.reject(new Error('the answer is too large'))
+      const refusal = refuses(request)
+      const served = refusal === false
+      asked.push({ ...request, served, onTheirWay })
+      return inTime(() =>
+        served
+          ? Promise.resolve(
+              logs.filter(
+                (log) =>
+                  log.blockNumber !== null &&
+                  log.blockNumber >= fromBlock &&
+                  log.blockNumber <= to &&
+                  (one === undefined || log.address.toLowerCase() === one) &&
+                  (topic === undefined || log.topics[0] === topic),
+              ),
+            )
+          : Promise.reject(refusal === true ? new Error('the answer is too large') : refusal),
+      )
     },
   } as unknown as PublicClient
   return { client, asked }
@@ -215,9 +232,12 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
       (last, one, index) => (one.from === 1_234n && one.to === 1_234n ? index : last),
       -1,
     )
+    // Then the node was asked once more, for the block it had served whole before the stretch, and served it: a part of
+    // the stretch it served is not the block kept as served, since the watch's place is still at the stretch's start.
     const after = node.asked.slice(lastAlone + 1)
-    expect(after[0]).toMatchObject({ from: 1_233n, to: 1_233n, served: true })
-    expect(after[0]?.address).toBeUndefined()
+    const probes = after.filter((one) => one.from === one.to && one.from < 1_400n)
+    expect(probes).toEqual([expect.objectContaining({ from: 1_199n, to: 1_199n, served: true })])
+    expect(probes[0]?.address).toBeUndefined()
   })
 
   it('passes nothing while the node serves no logs at all, and reads on from there once it serves them again', async () => {
@@ -272,10 +292,10 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
     expect(watch.passed.map((one) => one.block)).toEqual([1_234n, 1_235n, 1_236n])
     expect(unread(node.asked, 1_000n, 1_400n)).toEqual([1_234n, 1_235n, 1_236n])
     expect(watch.nextBlock).toBe(1_401n)
-    // The first is said at once. The two after it come within half a minute of it, and are said once, by the later one,
-    // when that half minute is over: whoever listens reads again what it keeps, which covers both.
-    expect(told).toEqual([1_234n, 1_236n])
-    expect(toldAtMs).toEqual([1_000_000, 1_030_000])
+    // Found in one stretch, they are said once, by the latest of them: whoever listens reads again what it keeps, which
+    // covers all three.
+    expect(told).toEqual([1_236n])
+    expect(toldAtMs).toEqual([1_000_000])
   })
 
   it('reads a block too heavy with one kind of event a contract and an event at a time, and goes past only that kind', async () => {
@@ -308,13 +328,168 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
     ])
     expect(told).toEqual([1_234n])
     expect(unread(node.asked, 1_000n, 1_400n)).toEqual([1_234n])
-    // The vault's events of that block were asked for one kind at a time, and the deposits were the one kind refused.
-    const byEvent = node.asked.filter(
-      (one) => one.from === 1_234n && one.to === 1_234n && one.topic !== undefined,
+    // The stretch that held it was asked for a contract at a time, the vault's part of it one kind at a time, and only the
+    // deposits, refused there, were asked for by parts of the stretch, down to the one block.
+    const ofTheStretch = node.asked.filter((one) => one.from === 1_200n && one.to === 1_399n)
+    expect(
+      ofTheStretch.filter((one) => one.topic === undefined).map((one) => one.address ?? 'all'),
+    ).toEqual(['all', SETTLEMENT, LIMITS, VAULT, RECON])
+    const byKind = ofTheStretch.filter((one) => one.topic !== undefined)
+    expect(byKind.every((one) => one.address === VAULT)).toBe(true)
+    expect(byKind).toHaveLength(CONTRACTS[2]?.topics.length ?? -1)
+    expect(byKind.filter((one) => !one.served).map((one) => one.topic)).toEqual([DEPOSITED])
+    const deposits = node.asked.filter((one) => one.topic === DEPOSITED)
+    expect(deposits.filter((one) => !one.served).map((one) => [one.from, one.to])).toEqual([
+      [1_200n, 1_399n],
+      [1_225n, 1_249n],
+      [1_232n, 1_234n],
+      [1_234n, 1_234n],
+    ])
+    // Of that block, nothing but the deposits was asked for alone.
+    expect(node.asked.filter((one) => one.from === 1_234n && one.to === 1_234n)).toHaveLength(1)
+    expect(watch.nextBlock).toBe(1_401n)
+  })
+
+  it('reads a later stretch with several blocks heavy with a kind it knows by a request a contract, and narrows that kind alone', async () => {
+    // The node refuses whatever would hold the deposits of a heavy block, and serves everything else.
+    const heavy = new Set([1_234n])
+    let latest = 1_400n
+    const logs = [
+      ofTheVault(1_234n, 'Deposited', 1),
+      ofTheVault(1_450n, 'Deposited', 1),
+      ofTheVault(1_450n, 'Withdrawn', 2),
+      closeRequested(1_500n, 9n),
+      ofTheVault(1_500n, 'Deposited', 1),
+      ofTheVault(1_550n, 'Deposited', 1),
+      ofTheVault(1_551n, 'Deposited', 1),
+    ]
+    const node = nodeOf(
+      () => latest,
+      (one) => [...heavy].some((block) => covers(one, block, VAULT, DEPOSITED)),
+      logs,
     )
-    expect(byEvent.every((one) => one.address === VAULT)).toBe(true)
-    expect(byEvent).toHaveLength(CONTRACTS[2]?.topics.length ?? -1)
-    expect(byEvent.filter((one) => !one.served).map((one) => one.topic)).toEqual([DEPOSITED])
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    const heard: string[] = []
+    watch.on((events) => {
+      for (const event of events) {
+        heard.push(`${String(event.blockNumber)} ${event.contract} ${event.eventName}`)
+      }
+    })
+    // The first heavy block teaches the watch which kind of which contract is heavy.
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.passed.map((one) => one.block)).toEqual([1_234n])
+
+    // Then three more, in the next 200 blocks.
+    for (const block of [1_450n, 1_500n, 1_550n]) heavy.add(block)
+    latest = 1_600n
+    const before = node.asked.length
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    const asked = node.asked.slice(before)
+    // Everything else was read and handed out, the deposit of 1,551 too: only those blocks' deposits are gone past.
+    expect(heard.filter((one) => !one.startsWith('1234 '))).toEqual([
+      '1450 vault Withdrawn',
+      '1500 settlement CloseRequested',
+      '1551 vault Deposited',
+    ])
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+      [1_450n, ['vault Deposited']],
+      [1_500n, ['vault Deposited']],
+      [1_550n, ['vault Deposited']],
+    ])
+    expect(watch.nextBlock).toBe(1_601n)
+    // What a node that sends a heavy answer whole makes expensive is a request it refuses. Of those there were the
+    // stretch's own, the rest of the vault together, the deposits over the stretch, and three for each heavy block on
+    // the way down to it; no request for a whole contract of the vault, and none for a single block of anything else.
+    const refused = asked.filter((one) => !one.served)
+    expect(refused.length).toBeLessThanOrEqual(3 + 3 * 3)
+    expect(
+      asked.filter(
+        (one) => one.address === VAULT && one.topic === undefined && one.from !== one.to,
+      ),
+    ).toHaveLength(1)
+    // Of single blocks, the deposits aside: twice the block it was served last, before it read by pieces and before it
+    // went past anything, served both times.
+    const singles = asked.filter(
+      (one) => one.from === one.to && one.topic !== DEPOSITED && one.from !== 1_600n,
+    )
+    expect(singles.map(({ from, to, served }) => ({ from, to, served }))).toEqual([
+      { from: 1_400n, to: 1_400n, served: true },
+      { from: 1_400n, to: 1_400n, served: true },
+    ])
+  })
+
+  it('asks again for what the node refuses for its load, one request at a time from then on, and goes past only the heavy block', async () => {
+    // Block 1,234 holds too many deposits; and once the node has refused anything for its size, it sheds every third
+    // request it gets from the sixth on, for its load, as a node that limits each address does.
+    let tooLarge = false
+    let seen = 0
+    const load = Object.assign(new Error('Too Many Requests'), { status: 429 })
+    const node = nodeOf(
+      1_400n,
+      (one) => {
+        if (covers(one, 1_234n, VAULT, DEPOSITED)) {
+          tooLarge = true
+          return true
+        }
+        if (!tooLarge) return false
+        seen += 1
+        return seen >= 4 && seen % 3 === 0 ? load : false
+      },
+      [closeRequested(1_234n, 7n), ofTheVault(1_234n, 'Withdrawn', 2)],
+      { later: true },
+    )
+    const { watch, scheduler, lines } = watchOn(node.client, 1_000n)
+    const heard: string[] = []
+    watch.on((events) => {
+      for (const event of events)
+        heard.push(`${String(event.blockNumber)} ${event.contract} ${event.eventName}`)
+    })
+
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    // Everything was read, and only the deposits of the heavy block were gone past: nothing for what the node shed.
+    expect(heard).toEqual(['1234 settlement CloseRequested', '1234 vault Withdrawn'])
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(lines.filter((line) => line.event.endsWith('the watch went past it'))).toHaveLength(1)
+    expect(watch.nextBlock).toBe(1_401n)
+    // Four requests were on their way at once until the node shed one. After it, once those already on their way with
+    // it were answered, one request was on its way at a time, and every request it shed was asked for again.
+    const shed = node.asked.findIndex(
+      (one) => !one.served && !covers(one, 1_234n, VAULT, DEPOSITED),
+    )
+    expect(shed).toBeGreaterThan(0)
+    expect(node.asked.slice(0, shed).some((one) => one.onTheirWay > 0)).toBe(true)
+    const after = node.asked.slice(shed + 1)
+    const alone = after.findIndex((one) => one.onTheirWay === 0)
+    expect(alone).toBeGreaterThanOrEqual(0)
+    expect(alone).toBeLessThanOrEqual(3)
+    expect(after.slice(alone).every((one) => one.onTheirWay === 0)).toBe(true)
+    expect(node.asked.filter((one) => !one.served).length).toBeGreaterThan(3)
+  })
+
+  it('ends a look at a request that fails other than for its size, and the next look reads on', async () => {
+    // The node refuses whatever holds block 1,234, and once fails the request that asks it, before anything is gone
+    // past, for a block it served.
+    let failed = 0
+    const node = nodeOf(1_400n, (one) => {
+      if (one.from <= 1_234n && one.to >= 1_234n) return true
+      if (failed === 0 && one.from === 1_199n && one.to === 1_199n && one.address === undefined) {
+        failed += 1
+        return new Error('the node did not answer')
+      }
+      return false
+    })
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    // The first look reads up to the stretch that holds the block and ends there: nothing of that stretch is gone past.
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(failed).toBe(1)
+    expect(watch.passed).toEqual([])
+    expect(watch.nextBlock).toBe(1_200n)
+    // The next one asks the same block it was served before the stretch, and reads on.
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.passed.map((one) => one.block)).toEqual([1_234n])
     expect(watch.nextBlock).toBe(1_401n)
   })
 
@@ -376,7 +551,8 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
     const first = watchOn(nodeOf(1_234n, refuses).client, 1_000n, slot)
     expect(await lookOnce(first.watch, first.scheduler)).toBeUndefined()
     expect(first.watch.passed.map((one) => one.block)).toEqual([1_234n])
-    expect(kept).toEqual({ next: 1_235n, served: 1_233n })
+    // The block kept as served is the last one served whole before the stretch that held the block gone past.
+    expect(kept).toEqual({ next: 1_235n, served: 1_199n })
 
     // The one after it starts where it stopped. The block before that is the one gone past: what it asks the node to tell
     // a node that refuses a block from one that refuses all is the block it was served, and so it goes past 1,300 too.
