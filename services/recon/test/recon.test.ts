@@ -653,3 +653,71 @@ describe('what reconciliation found, and what it could not look at', () => {
     expect(third.latest().recent[0]).toMatchObject({ day: 5, reportHash })
   })
 })
+
+describe('work of reconciliation that fails', () => {
+  it('ends nothing: the statement is tried again a minute later, and reconciliation says meanwhile that it fails', async () => {
+    const chain = await startVirtualChain()
+    const { scheduler, deployment } = chain
+    const clock = { epochMs: deployment.epoch * 1_000, daySeconds: deployment.daySeconds }
+    const log = memoryLogger()
+    const access = chainAccess({
+      client: chain.public,
+      deployment,
+      clock,
+      scheduler,
+      logger: log.logger,
+      maxRangeBlocks: 1_000_000n,
+    })
+    // The providers do not answer, and then they do.
+    let away = true
+    const providers: ProviderBooks = {
+      ...noProviders,
+      accounts: () =>
+        away ? Promise.reject(new Error('the providers do not answer')) : Promise.resolve([]),
+    }
+    const recon = new Recon({
+      reader: access.reader,
+      calls: deskCalls(deployment),
+      sender: new TxSender({
+        public: chain.public,
+        account: chain.operators.attestor,
+        chain: chain.chain,
+        scheduler,
+        logger: log.logger,
+      }),
+      positions: access.positions,
+      providers,
+      view: new MarketView(stillFeed, scheduler, () => DEFAULT_VIEW.fx),
+      clock,
+      scheduler,
+      logger: log.logger,
+      store: memoryStore(),
+    })
+    try {
+      recon.start()
+      const dayOne = clock.epochMs + clock.daySeconds * 1_000
+      // The statement of day 0 is due once day 1 has begun. It fails, and nothing is thrown: the virtual clock would
+      // throw here what failed uncaught, as a host would end the process.
+      await scheduler.advanceTo(dayOne + 5_000)
+      expect(recon.latest().failing).toMatchObject({
+        what: 'statement',
+        error: 'the providers do not answer',
+      })
+      expect(await access.reader.lastAttestedDay()).toBeNull()
+      expect(
+        log.lines.some((line) =>
+          line.event.startsWith('the statement could not be built or posted'),
+        ),
+      ).toBe(true)
+
+      // A minute later it is tried again, and goes through.
+      away = false
+      await scheduler.advanceTo(dayOne + 70_000)
+      expect(await access.reader.lastAttestedDay()).toBe(0n)
+      expect(recon.latest().failing).toBeNull()
+    } finally {
+      recon.stop()
+      await chain.stop()
+    }
+  }, 120_000)
+})

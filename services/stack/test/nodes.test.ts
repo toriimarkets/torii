@@ -1,6 +1,6 @@
 import { BASE_SEPOLIA_CHAIN_ID, testnetChain } from '@desk/sdk'
 import type { Hex } from 'viem'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nodeClients } from '../src/process/nodes.ts'
 
 const PLAN = 'https://plan.example/a-key-of-the-plan'
@@ -8,7 +8,11 @@ const OPEN = 'https://open.example/'
 const SOMEONE = '0x00000000000000000000000000000000000000a1'
 
 type Answer =
-  { result: unknown } | { error: { code: number; message: string } } | { status: number }
+  | { result: unknown }
+  | { error: { code: number; message: string } }
+  | { status: number }
+  | { padded: number }
+  | { never: true }
 
 /**
  * Two nodes behind one fake `fetch`. Each answers what a test tells it to for a method, and
@@ -37,6 +41,22 @@ function twoNodes() {
     asked.push({ node, method: body.method })
     const answer = answers[node].get(body.method) ?? { result: usual[body.method] }
     if ('status' in answer) return Promise.resolve(new Response('busy', { status: answer.status }))
+    // An answer that takes `padded` bytes, of which the result is an empty list.
+    if ('padded' in answer) {
+      const head = JSON.stringify({ jsonrpc: '2.0', id: body.id, result: [], pad: '' })
+      const text = `${head.slice(0, -2)}${'x'.repeat(answer.padded - head.length)}"}`
+      return Promise.resolve(
+        new Response(text, { headers: { 'Content-Type': 'application/json' } }),
+      )
+    }
+    // A node that takes the request and never answers it.
+    if ('never' in answer) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'))
+        })
+      })
+    }
     return Promise.resolve(
       new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, ...answer }), {
         headers: { 'Content-Type': 'application/json' },
@@ -150,6 +170,42 @@ describe('the reads, the events and what a sender asks, each from its own node',
     expect(await nodes.background.getBalance({ address: SOMEONE })).toBe(1n)
     expect(of('plan')).toEqual(['eth_getBalance'])
     expect([counted(), apart()]).toEqual([1, 2])
+  })
+
+  it('takes no answer larger than 8 MiB, as a node that refuses it, and takes one of that size', async () => {
+    const { nodes, answers } = twoNodes()
+    answers.open.set('eth_getLogs', { padded: 8 * 1024 * 1024 })
+    expect(await nodes.events.getLogs({ fromBlock: 1n, toBlock: 2n })).toEqual([])
+    answers.open.set('eth_getLogs', { padded: 8 * 1024 * 1024 + 1 })
+    await expect(nodes.events.getLogs({ fromBlock: 1n, toBlock: 2n })).rejects.toThrow(
+      /exceeded the size limit/,
+    )
+    // So does every other client of the services: the limit is the same for what is read and what is sent.
+    answers.plan.set('eth_call', { padded: 8 * 1024 * 1024 + 1 })
+    answers.open.set('eth_call', { padded: 8 * 1024 * 1024 + 1 })
+    await expect(nodes.sends.call(call)).rejects.toThrow(/exceeded the size limit/)
+  })
+
+  it('gives up on a request that a node takes and never answers after ten seconds a try, two tries', async () => {
+    vi.useFakeTimers()
+    try {
+      const { nodes, answers, of } = twoNodes()
+      answers.open.set('eth_getLogs', { never: true })
+      let failed: unknown
+      const asking = nodes.events
+        .getLogs({ fromBlock: 1n, toBlock: 2n })
+        .catch((error: unknown) => {
+          failed = error
+        })
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(failed).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(15_000)
+      await asking
+      expect(String(failed)).toMatch(/took too long/)
+      expect(of('open')).toEqual(['eth_getLogs', 'eth_getLogs'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('uses one node for everything when the public endpoint is the node of the plan', () => {

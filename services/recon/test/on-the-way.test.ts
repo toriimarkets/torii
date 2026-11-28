@@ -100,6 +100,12 @@ function reconciliation(world: Shown) {
     sender: {} as never,
     relayer: RELAYER,
     positions: {
+      // The events are read at once, nothing was gone past, and reconciliation knows every position there is.
+      sync: () => Promise.resolve(),
+      passed: [],
+      standing: () => new Set<string>(),
+      everythingChanged: () => undefined,
+      note: () => undefined,
       open: () =>
         Promise.resolve([
           { account: HOLDER, symbolId: BigInt(TOYOTA), position: { size: world.positionsNet } },

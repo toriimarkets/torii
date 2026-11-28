@@ -12,6 +12,7 @@ import {
 } from '@desk/params'
 import {
   memoryStore,
+  settledWithin,
   type Journal,
   type Logger,
   type Scheduler,
@@ -34,7 +35,7 @@ import {
   type SymbolReport,
   type TxSender,
 } from '@desk/sdk'
-import { decodeFunctionData, keccak256, toHex, type Address, type Hex } from 'viem'
+import { decodeFunctionData, isAddress, keccak256, toHex, type Address, type Hex } from 'viem'
 import {
   breakKey,
   interestOf,
@@ -111,6 +112,11 @@ export interface DeskRecords {
  */
 export interface BreakSink {
   readonly breaks: (symbolIds: readonly number[]) => Promise<void>
+  /**
+   * The positions the risk kernel knows to stand, or may, as `account:symbol`: it noted every one whose fill it signed.
+   * Reconciliation learns of a position from the event of its first fill, and asks for these when it may have missed one.
+   */
+  readonly standing?: () => Promise<readonly string[]>
 }
 
 export interface ReconOptions {
@@ -197,6 +203,24 @@ export interface ReconLatest {
    * statement for good.
    */
   readonly leftOut: readonly { readonly day: number; readonly atMs: number }[]
+  /**
+   * The blocks reconciliation's watch went past because the node of the events would not serve them, not even alone,
+   * the latest last, each with when. Empty on every ordinary day.
+   */
+  readonly eventsPassed: readonly {
+    readonly block: number
+    readonly atMs: number
+    readonly unread: readonly string[]
+  }[]
+  /**
+   * Work of reconciliation's that has failed since `sinceMs` and not yet gone through: a statement it could not build
+   * or post, or a check of the books. It is tried again every minute. Null on every ordinary day.
+   */
+  readonly failing: {
+    readonly what: 'statement' | 'check'
+    readonly sinceMs: number
+    readonly error: string
+  } | null
 }
 
 /** One posted statement, as a line of a list. */
@@ -273,11 +297,22 @@ const RECENT_STATEMENTS = 48
  * says it when it comes and when it goes, and such a day has no statement for good.
  */
 const LEFT_OUT_SAID_MS = 3_600_000
+/** Work that failed is tried again this long after. */
+const AGAIN_AFTER_FAILURE_MS = 60_000
+/**
+ * How long the statement and the checks wait for the chain's events to be read up to now, whether the reading fails or
+ * is only slow. Then they go on from every position reconciliation and the risk kernel know, each read again: the
+ * escape hatch waits for no node.
+ */
+const EVENTS_WAITED_MS = 30_000
 const STOCKS = new Set(
   INSTRUMENTS.filter((instrument) => instrument.kind === 'stock').map(
     (instrument) => instrument.id,
   ),
 )
+/** The first line of what was thrown, for a log. */
+const firstLineOf = (thrown: unknown): string =>
+  thrown instanceof Error ? (thrown.message.split('\n')[0] ?? thrown.name) : String(thrown)
 const clamp = (value: Px, low: Px, high: Px): Px =>
   value < low ? low : value > high ? high : value
 
@@ -314,6 +349,11 @@ export class Recon {
   readonly #built = new Map<Hex, DailyReport>()
   #running = false
   #busy = false
+  /** Work that failed and is tried again from `#againAtMs`. */
+  #failing: ReconLatest['failing'] = null
+  #againAtMs = 0
+  /** When reconciliation last asked the risk kernel which positions stand: a block gone past after that asks again. */
+  #learnedAtMs = Number.NEGATIVE_INFINITY
   /** The oldest day that has no statement, as far as this process knows. */
   #nextDay: number | undefined
   /** The differences that stand, and the days whose statements have one. */
@@ -429,6 +469,12 @@ export class Recon {
         .filter(([, atMs]) => this.#o.scheduler.now() - atMs < LEFT_OUT_SAID_MS)
         .sort(([a], [b]) => b - a)
         .map(([day, atMs]) => ({ day, atMs })),
+      eventsPassed: this.#o.positions.passed.map((one) => ({
+        block: Number(one.block),
+        atMs: one.atMs,
+        unread: one.unread,
+      })),
+      failing: this.#failing,
     }
   }
 
@@ -439,7 +485,7 @@ export class Recon {
       this.#tick()
     }, 1_000)
     const now = scheduler.now()
-    if (now < this.#o.clock.epochMs || this.#busy) return
+    if (now < this.#o.clock.epochMs || this.#busy || now < this.#againAtMs) return
     // A day has ended that has no statement yet, or it is time to look at the counts again. The clock says when.
     const statementDue =
       this.#nextDay === undefined || this.#nextDay < clockAt(now, this.#o.clock).day
@@ -455,6 +501,21 @@ export class Recon {
       try {
         if (statementDue) await this.attestIfDue()
         else await this.recheck()
+        this.#failing = null
+      } catch (error) {
+        // Work that fails does not end reconciliation: it is tried again a minute later, and the status says so.
+        const what = statementDue ? 'statement' : 'check'
+        const said =
+          error instanceof Error ? (error.message.split('\n')[0] ?? error.name) : String(error)
+        const at = scheduler.now()
+        this.#failing = { what, sinceMs: this.#failing?.sinceMs ?? at, error: said }
+        this.#againAtMs = at + AGAIN_AFTER_FAILURE_MS
+        this.#o.logger.error(
+          what === 'statement'
+            ? 'the statement could not be built or posted: it is tried again in a minute'
+            : 'the books could not be checked: they are checked again in a minute',
+          { error: said },
+        )
       } finally {
         this.#busy = false
       }
@@ -757,9 +818,9 @@ export class Recon {
    * difference, however many.
    */
   async #countsOnce(): Promise<Break[]> {
-    const { reader, desk, providers, positions, scheduler } = this.#o
+    const { reader, desk, providers, scheduler } = this.#o
     if (!desk) return []
-    const open = await positions.open(reader, true)
+    const open = await this.#openPositions('the check')
     const [books, accounts] = await Promise.all([desk.books(), providers.accounts()])
     const positionsNetOf = (symbolId: number): bigint =>
       open
@@ -1009,6 +1070,69 @@ export class Recon {
     return side > 0n ? -carried.size : carried.size
   }
 
+  /**
+   * Every open position as the chain has it now. The events are read up to now first, for `EVENTS_WAITED_MS` at the most,
+   * whether the reading fails or is only slow: then every position reconciliation knows is read again. Without the latest
+   * events, or after a block gone past, reconciliation also asks the risk kernel which positions stand: one opened in a
+   * block nobody heard would be missing from the count of its symbol, and close the symbol to everybody else.
+   */
+  async #openPositions(what: string): Promise<Awaited<ReturnType<PositionIndex['open']>>> {
+    const { reader, positions, scheduler, logger } = this.#o
+    const looked = await settledWithin(scheduler, positions.sync(), EVENTS_WAITED_MS)
+    if (looked.outcome !== 'done') {
+      logger.warn(
+        `${what} goes on without the latest events: from every position known, read again now`,
+        {
+          looked: looked.outcome,
+          ...(looked.outcome === 'failed' ? { error: firstLineOf(looked.error) } : {}),
+        },
+      )
+      positions.everythingChanged()
+    }
+    const lastPassed = positions.passed.at(-1)?.atMs
+    if (
+      looked.outcome !== 'done' ||
+      (lastPassed !== undefined && lastPassed >= this.#learnedAtMs)
+    ) {
+      await this.#learnFromTheKernel()
+    }
+    return positions.open(reader)
+  }
+
+  /** Notes every position the risk kernel knows to stand that reconciliation did not: each is read with the next ask. */
+  async #learnFromTheKernel(): Promise<void> {
+    const { risk, positions, scheduler, logger } = this.#o
+    if (!risk?.standing) return
+    const askedAtMs = scheduler.now()
+    let keys: readonly string[]
+    try {
+      keys = await risk.standing()
+    } catch (error) {
+      logger.warn(
+        'the risk kernel could not say which positions stand: reconciliation counts what it knows',
+        {
+          error: firstLineOf(error),
+        },
+      )
+      return
+    }
+    const known = positions.standing()
+    let learned = 0
+    for (const key of keys) {
+      const [account, symbol] = key.split(':')
+      if (!account || !symbol || !isAddress(account) || !/^[0-9]+$/.test(symbol)) continue
+      if (known.has(`${account.toLowerCase()}:${symbol}`)) continue
+      positions.note(account, BigInt(symbol))
+      learned += 1
+    }
+    this.#learnedAtMs = askedAtMs
+    if (learned > 0) {
+      logger.warn('positions that no event told reconciliation of, learned from the risk kernel', {
+        learned,
+      })
+    }
+  }
+
   async #build(day: number): Promise<DailyReport> {
     const { reader, providers, desk, logger, view } = this.#o
     const marks = await this.#marks(day)
@@ -1117,7 +1241,7 @@ export class Recon {
   }
 
   async #capitalAt(marks: ReadonlyMap<number, Px>): Promise<Capital> {
-    const { reader, positions, providers } = this.#o
+    const { reader, providers } = this.#o
     const fxPx = marks.get(FX_SYMBOL) ?? 1n
     const accounts: ProviderAccount[] = (await providers.accounts()).map((account) => ({
       cashPx: account.cashPx,
@@ -1129,8 +1253,8 @@ export class Recon {
           : [{ size: position.size, costPx: position.costPx, markPx }]
       }),
     }))
-    // The whole book as the chain has it at this moment: the events are read up to now first.
-    const open = await positions.open(reader, true)
+    // The whole book as the chain has it at this moment: the events are read up to now first, for a while at the most.
+    const open = await this.#openPositions('the statement')
     return capitalOf({
       inVault: await reader.deskCapital(),
       providers: accounts,

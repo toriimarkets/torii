@@ -429,6 +429,49 @@ export function leftOutAlarm(days: readonly number[]): string {
   return `Day${many ? 's' : ''} ${sorted.join(', ')} ${many ? 'were' : 'was'} left without a statement onchain, for good: when reconciliation came to post ${many ? 'them' : 'it'}, the simulated providers kept no statement of ${many ? 'those days' : 'that day'}. The next statement goes out as usual. Look into why: a reconciliation that was away for days, or a simulator that began after the day had ended.`
 }
 
+/** How long a block that a service went past without its events is said: an hour, as the operator may not be at the chat. */
+const PASSED_SAID_MS = 3_600_000
+
+/**
+ * What the operator is told of blocks whose events the node would not serve, not even alone, and that services went past:
+ * each block with who went past it. What such a block changed each of them read again from the chain.
+ */
+export function eventsPassedAlarm(
+  passed: readonly {
+    readonly block: number
+    readonly who: readonly string[]
+    /** What of the block could not be read, by contract or by contract and event. */
+    readonly unread?: readonly string[]
+  }[],
+): string {
+  const sorted = [...passed].sort((a, b) => a.block - b.block)
+  const whole = new Set(['settlement', 'limits', 'vault', 'recon'])
+  const left = sorted.map(({ block, unread = [] }) =>
+    unread.length === 0 || (unread.length === whole.size && unread.every((one) => whole.has(one)))
+      ? `block ${String(block)} whole`
+      : `of block ${String(block)} the ${unread.join(', ')} events`,
+  )
+  const many = sorted.length > 1
+  const who = [...new Set(sorted.flatMap((one) => one.who))]
+  const named =
+    who.length > 1
+      ? `${who.slice(0, -1).join(', ')} and ${who.at(-1) ?? ''}`
+      : (who[0] ?? 'a service')
+  return `The node of the events would not serve the events of block${many ? 's' : ''} ${sorted.map((one) => one.block).join(', ')}, not even of ${many ? 'each' : 'that'} block alone, and ${named} went past ${many ? 'them' : 'it'}: whatever ${many ? 'those blocks' : 'that block'} changed is read again from the chain, so a request to close in ${many ? 'them' : 'it'} is still answered. What the node would serve a contract or a kind of event at a time was read; left unread: ${left.join('; ')}. Look at the node of the events.`
+}
+
+/** What the operator is told of reconciliation's work that keeps failing: it is tried again every minute. */
+export function reconFailingAlarm(
+  failing: { readonly what: 'statement' | 'check'; readonly sinceMs: number },
+  nowMs: number,
+): string {
+  const what =
+    failing.what === 'statement'
+      ? "Reconciliation could not build or post the day's statement"
+      : 'Reconciliation could not check the books'
+  return `${what} for ${minutes(Math.max(0, nowMs - failing.sinceMs))}: it tries again every minute, and its log says why.`
+}
+
 export async function statusOf(sources: StatusSources): Promise<DeskStatus> {
   const { chain, scheduler, clock, kernel, engine, margins } = sources
   const timeMs = scheduler.now()
@@ -616,6 +659,44 @@ export async function statusOf(sources: StatusSources): Promise<DeskStatus> {
   }
   const leftOut = sources.recon?.leftOut ?? []
   if (leftOut.length > 0) alarms.push(leftOutAlarm(leftOut.map((one) => one.day)))
+  const failing = sources.recon?.failing
+  if (failing) alarms.push(reconFailingAlarm(failing, timeMs))
+  // Blocks a service went past because the node would not serve their events, by block, with who went past each.
+  const passedBy = new Map<number, string[]>()
+  const unreadOf = new Map<number, Set<string>>()
+  const passedOf = (
+    who: string,
+    blocks:
+      | readonly {
+          readonly block: number
+          readonly atMs: number
+          readonly unread: readonly string[]
+        }[]
+      | undefined,
+  ): void => {
+    for (const one of blocks ?? []) {
+      if (timeMs - one.atMs >= PASSED_SAID_MS) continue
+      passedBy.set(one.block, [...(passedBy.get(one.block) ?? []), who])
+      // What one service could not read of a block is what is left unread of it: they ask the same node.
+      const unread = unreadOf.get(one.block) ?? new Set<string>()
+      for (const piece of one.unread) unread.add(piece)
+      unreadOf.set(one.block, unread)
+    }
+  }
+  passedOf('the risk kernel', sources.kernel?.eventsPassed)
+  passedOf('the engine', sources.engine.eventsPassed)
+  passedOf('reconciliation', sources.recon?.eventsPassed)
+  if (passedBy.size > 0) {
+    alarms.push(
+      eventsPassedAlarm(
+        [...passedBy].map(([block, who]) => ({
+          block,
+          who,
+          unread: [...(unreadOf.get(block) ?? [])],
+        })),
+      ),
+    )
+  }
   for (const one of sources.recon?.breaks ?? []) {
     const name = INSTRUMENTS.find((instrument) => instrument.id === one.symbolId)?.name
     alarms.push(

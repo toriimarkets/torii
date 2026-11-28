@@ -80,6 +80,10 @@ export class SideCounter {
       )
       if (started) this.due()
     })
+    // A block the watch went past without its events may have started one.
+    options.watch.onPassed(() => {
+      this.due()
+    })
   }
 
   /** Whether the kernel promises no opening in a stock right now. */

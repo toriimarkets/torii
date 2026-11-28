@@ -84,6 +84,7 @@ function watchOfEvents() {
   const listeners: ((events: readonly DeskEvent[]) => void)[] = []
   const watch = {
     on: (listener: (events: readonly DeskEvent[]) => void) => listeners.push(listener),
+    onPassed: () => undefined,
     look: () => Promise.resolve(),
   } as unknown as ChainWatch
   const hear = (eventName: string, blockNumber: bigint, args: Record<string, unknown>): void => {
@@ -206,6 +207,28 @@ describe('a takeover book named by an event is kept only when read at its block 
     expect(chain.requests - before).toBe(1)
     await index.takeoverBook(reader, 3n, true)
     expect(chain.requests - before).toBe(1)
+  })
+
+  it('after a block gone past reads every book it knows in one request, asked one after another or all at once', async () => {
+    const { chain, reader } = nodeOfReads()
+    const { watch } = watchOfEvents()
+    const index = new PositionIndex(watch)
+    // Both sides of ten stocks, each read once and kept.
+    const books: (readonly [bigint, boolean])[] = []
+    for (let symbol = 3n; symbol < 13n; symbol += 1n) {
+      for (const isLong of [true, false]) books.push([symbol, isLong])
+    }
+    for (const [symbol, isLong] of books) await index.takeoverBook(reader, symbol, isLong)
+    const before = chain.requests
+    // A block gone past marks every one of them. Asked for one after another, as the forced actions of the kernel ask,
+    // they are one request.
+    index.everythingChanged(10n)
+    for (const [symbol, isLong] of books) await index.takeoverBook(reader, symbol, isLong)
+    expect(chain.requests - before).toBe(1)
+    // Asked for all at once, as the count of the sides asks, they are one request too.
+    index.everythingChanged(10n)
+    await Promise.all(books.map(([symbol, isLong]) => index.takeoverBook(reader, symbol, isLong)))
+    expect(chain.requests - before).toBe(2)
   })
 })
 

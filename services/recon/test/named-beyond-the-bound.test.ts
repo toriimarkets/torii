@@ -64,6 +64,12 @@ async function run(
     calls: {} as never,
     sender: {} as never,
     positions: {
+      // The events are read at once, nothing was gone past, and reconciliation knows every position there is.
+      sync: () => Promise.resolve(),
+      passed: [],
+      standing: () => new Set<string>(),
+      everythingChanged: () => undefined,
+      note: () => undefined,
       open: () =>
         Promise.resolve([
           { account: '0x01', symbolId: BigInt(TOYOTA), position: { size: figures.positions } },

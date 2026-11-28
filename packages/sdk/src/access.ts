@@ -107,5 +107,9 @@ export function chainAccess(options: ChainAccessOptions): ChainAccess {
     }
     if (latest >= 0n) limits.changed(latest)
   })
+  // A block whose events nobody heard may have changed anything the view holds.
+  watch.onPassed((block) => {
+    limits.changed(block)
+  })
   return { reader, watch, positions, limits }
 }

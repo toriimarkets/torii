@@ -27,6 +27,41 @@ export interface Scheduler {
   readonly spawn: (work: () => Promise<void>) => void
 }
 
+/** What became of work that was waited for a set time at the most. */
+export type Settled =
+  | { readonly outcome: 'done' }
+  | { readonly outcome: 'failed'; readonly error: unknown }
+  | { readonly outcome: 'late' }
+
+/**
+ * Waits for work for `ms` at the most, by the scheduler's clock. Work that is late goes on, and whoever waits for it
+ * again joins it. The timer is cleared as soon as the work settles: a virtual clock is not held to it.
+ */
+export function settledWithin(
+  scheduler: Scheduler,
+  work: Promise<unknown>,
+  ms: number,
+): Promise<Settled> {
+  return new Promise((resolve) => {
+    const timer = scheduler.setTimeout(
+      () => {
+        resolve({ outcome: 'late' })
+      },
+      Math.max(0, ms),
+    )
+    work.then(
+      () => {
+        scheduler.clearTimeout(timer)
+        resolve({ outcome: 'done' })
+      },
+      (error: unknown) => {
+        scheduler.clearTimeout(timer)
+        resolve({ outcome: 'failed', error })
+      },
+    )
+  })
+}
+
 const asError = (thrown: unknown): Error =>
   thrown instanceof Error ? thrown : new Error(String(thrown))
 

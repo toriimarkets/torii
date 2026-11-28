@@ -329,6 +329,10 @@ export function kernelRoutes(kernel: RiskKernel): Routes {
         kernel.noteBreaks((symbolIds as unknown[]).map(Number))
       },
     },
+    'risk.standing': {
+      allow: only('recon'),
+      handle: (): string[] => kernel.standingPositions(),
+    },
   }
 }
 
@@ -405,6 +409,10 @@ export function remoteBreaks(client: RpcClient): BreakSink {
   return {
     breaks: async (symbolIds) => {
       await client.call('risk.breaks', [symbolIds])
+    },
+    standing: async () => {
+      const keys = await client.call<unknown>('risk.standing', [])
+      return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : []
     },
   }
 }

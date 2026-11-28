@@ -81,12 +81,27 @@ function sameNode(one: string, other: string): boolean {
   }
 }
 
+/** How long one try of a request waits for its answer. */
+const REQUEST_TIMEOUT_MS = 10_000
+/**
+ * The largest answer the services take, set on purpose: 8 MiB, some 13,000 logs at the 625 bytes a log of the vault
+ * measures. A stretch of 200 blocks of the desk's own events, or the reads of 400 positions, is far below it; a process of
+ * 128 MB took an answer of 10 MB when it was measured. One block of Base Sepolia holds more events of the vault than
+ * that, and the chain's public endpoint hands out a block's logs whole however many they are.
+ */
+const MOST_ANSWER_BYTES = 8 * 1024 * 1024
+
 export function nodeClients(options: NodeClientsOptions): NodeClients {
   const { chain, rpcUrl, publicUrl, onRequest, onRequestApart, fetchFn } = options
   const transportOf = (url: string, counted: (() => void) | undefined): Transport =>
     http(url, {
       // A request made again after a failure is a request like the first, and it is counted.
       retryCount: 1,
+      // A try that has no answer in ten seconds fails: no request holds anything up for longer than two of them.
+      timeout: REQUEST_TIMEOUT_MS,
+      // An answer larger than this is refused by the client before it is taken whole, as a node refuses one: the watch
+      // then reads the stretch narrower, a block by contract and by event, and goes past what it cannot read.
+      maxResponseBodySize: MOST_ANSWER_BYTES,
       onFetchRequest: () => {
         counted?.()
       },

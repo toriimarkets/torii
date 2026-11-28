@@ -34,7 +34,14 @@ import {
 } from '@desk/params'
 import type { RelayApi } from '@desk/relayer'
 import type { ForcedExecutor, LockEnd, Reservation, RiskApi, StressLevel } from '@desk/risk'
-import { memoryStore, type Logger, type Scheduler, type Store, type Journal } from '@desk/runtime'
+import {
+  memoryStore,
+  settledWithin,
+  type Logger,
+  type Scheduler,
+  type Store,
+  type Journal,
+} from '@desk/runtime'
 import {
   FORCED_ACTION,
   hashFill,
@@ -432,6 +439,11 @@ export class Engine implements ForcedExecutor {
    * counts as current for any position.
    */
   readonly #heardBefore: bigint
+  /**
+   * The latest block the watch went past without its events: any position may have changed in it, so no reading of
+   * a block before it counts as current for any position.
+   */
+  #passedFloor = -1n
   /** The engine's own record: what it is about to do, and what came of it. */
   readonly #log: EngineLog
   /** The executions that providers reported to the desk in the last simulated days, in the order the reports came. */
@@ -445,6 +457,8 @@ export class Engine implements ForcedExecutor {
   #unfinished: Unfinished
   /** Starting up on what an earlier engine left: until that is finished and the books balance, nothing is opened. */
   #recovering = false
+  /** The look of the events that closes on request last waited for, and since when. */
+  #awaitedLook: { readonly look: Promise<void>; readonly sinceMs: number } | undefined
   /** Hedge orders whose answer never came. The provider is asked what became of them. */
   readonly #unanswered = new Map<string, SentOrder>()
   /**
@@ -538,6 +552,22 @@ export class Engine implements ForcedExecutor {
     options.watch.on((events) => {
       this.#heard(events)
     })
+    options.watch.onPassed((block) => {
+      if (block > this.#passedFloor) this.#passedFloor = block
+    })
+  }
+
+  /** The blocks the engine's watch went past because the node would not serve their events, the latest last. */
+  get eventsPassed(): readonly {
+    readonly block: number
+    readonly atMs: number
+    readonly unread: readonly string[]
+  }[] {
+    return this.#o.watch.passed.map((one) => ({
+      block: Number(one.block),
+      atMs: one.atMs,
+      unread: one.unread,
+    }))
   }
 
   /**
@@ -3113,8 +3143,10 @@ export class Engine implements ForcedExecutor {
     // fill dated no later than the request was taken back. A reading of a node that is behind would show a
     // request that its owner took back seconds ago, and the desk would close the position all the same. So
     // the engine first reads the chain's events up to now, and closes nothing on a reading older than the
-    // newest event of the position that it has heard.
-    if (why === 'request' && !(await this.#eventsRead(account, symbolId))) return
+    // newest event of the position that it has heard. Events that cannot be read do not hold the close up for
+    // good: it goes on from the reading of the position, held to every event that was heard, and the lock that
+    // goes first onchain refuses a request that no longer stands.
+    if (why === 'request') await this.#eventsRead(account, symbolId)
     // The position, what the last lock of a reduction on it holds, what the vault may still turn into
     // clients' profit this hour, and the chain's own time and block of this reading: one request.
     const chain = this.#o.reader.once()
@@ -3279,23 +3311,30 @@ export class Engine implements ForcedExecutor {
    * Reads the chain's events up to the latest block that the node of the events has, so that the engine
    * has heard of every change of a position that is in a block there: what it then reads of the position
    * is held to that.
-   * @returns False if the events could not be read: nothing that rests on knowing them is done then.
+   * @returns False if the events could not be read: a reading of the position is then held to the events heard.
    */
   async #eventsRead(account: Address, symbolId: bigint): Promise<boolean> {
-    try {
-      await this.lookForExits()
-      return true
-    } catch (error) {
-      this.#o.logger.warn(
-        "the chain's events could not be read: no close on request is made without them",
-        {
-          account,
-          symbolId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      )
-      return false
-    }
+    const { scheduler, watch, logger } = this.#o
+    this.#lookedForExitsAtMs = scheduler.now()
+    const look = watch.look()
+    // A look is waited for `EVENTS_WAITED_MS` from when a close first waited for it, by every close: one that comes
+    // while a late look is still under way goes on at once.
+    if (this.#awaitedLook?.look !== look) this.#awaitedLook = { look, sinceMs: scheduler.now() }
+    const leftMs = this.#awaitedLook.sinceMs + EVENTS_WAITED_MS - scheduler.now()
+    const looked = await settledWithin(scheduler, look, leftMs)
+    if (looked.outcome === 'done') return true
+    logger.warn(
+      "the chain's events could not be read in time: a close on request goes on from a reading of the position",
+      {
+        account,
+        symbolId,
+        looked: looked.outcome,
+        ...(looked.outcome === 'failed'
+          ? { error: looked.error instanceof Error ? looked.error.message : String(looked.error) }
+          : {}),
+      },
+    )
+    return false
   }
 
   /**
@@ -3305,7 +3344,8 @@ export class Engine implements ForcedExecutor {
    */
   #heardOfPosition(account: Address, symbolId: bigint): bigint {
     const heard = this.#heardOf.get(`${account.toLowerCase()}:${symbolId}`) ?? -1n
-    return heard > this.#heardBefore ? heard : this.#heardBefore
+    const floor = this.#passedFloor > this.#heardBefore ? this.#passedFloor : this.#heardBefore
+    return heard > floor ? heard : floor
   }
 
   /**
@@ -3773,6 +3813,11 @@ const ERROR_SWEEP_MS = 5_000
  * that is away, so that a hedge that covers nobody is closed within ten minutes all the same.
  */
 const EXIT_LOOK_MS = 600_000
+/**
+ * How long a close on request waits for the chain's events to be read up to now, whether the reading fails or is only
+ * slow. Then it goes on from a reading of the position: the escape hatch waits for no node.
+ */
+const EVENTS_WAITED_MS = 30_000
 /**
  * How long the engine waits before it tries again to release a lock whose time is over and whose
  * release did not go through: each try is a request to the node, and a transaction if it gets that far.

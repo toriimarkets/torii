@@ -205,6 +205,17 @@ export interface KernelView {
    * nothing until ten minutes are over. Null on every ordinary day.
    */
   readonly eventsMissedAtMs: number | null
+  /**
+   * The blocks the kernel's watch went past because its node of the events would not serve them, not even alone,
+   * the latest last, each with when: whatever they changed the kernel read again from the chain. Empty on every
+   * ordinary day.
+   */
+  readonly eventsPassed: readonly {
+    readonly block: number
+    readonly atMs: number
+    /** What of the block could not be read, by contract or by contract and event. */
+    readonly unread: readonly string[]
+  }[]
   /** The whole book against today's scenarios. Null if it could not be counted just now. */
   readonly budgets: {
     /** With the allowance for the cost of closing: what the kernel holds against the budgets. */
@@ -503,6 +514,10 @@ export class RiskKernel implements RiskApi {
       )
       if (told) options.scheduler.spawn(() => this.#tellOfAnExit(0))
     })
+    // A block the watch went past without its events may have moved money in or out of the vault.
+    options.watch.onPassed((block) => {
+      this.#budget.vaultChanged(block)
+    })
   }
 
   /**
@@ -533,6 +548,16 @@ export class RiskKernel implements RiskApi {
     this.#running = true
     this.#startedAtMs = this.#o.scheduler.now()
     this.#stopWatch = this.#o.watch.start(WATCH_EVERY_MS)
+    // The open positions are read again alongside the limits. While the events go unread nothing has the limits read,
+    // so then the kernel reads its positions again by itself, once a minute: a request to close that no event told
+    // of is answered from a read of the position.
+    const auditAlone = (): void => {
+      if (!this.#running) return
+      this.#o.scheduler.setTimeout(auditAlone, AUDIT_EVERY_MS)
+      const read = this.#o.watch.lastReadAtMs ?? this.#startedAtMs
+      if (this.#o.scheduler.now() - read >= AUDIT_EVERY_MS) this.#audit()
+    }
+    this.#o.scheduler.setTimeout(auditAlone, AUDIT_EVERY_MS)
     this.#day.start()
     this.#liquidator.start()
     this.#reducer.start()
@@ -665,6 +690,11 @@ export class RiskKernel implements RiskApi {
       capitalLowered: this.#running ? this.#budget.lowered() : null,
       eventsUnreadForMs: this.#running ? this.#eventsUnread() : null,
       eventsMissedAtMs: this.#running ? this.#eventsMissed() : null,
+      eventsPassed: this.#o.watch.passed.map((one) => ({
+        block: Number(one.block),
+        atMs: one.atMs,
+        unread: one.unread,
+      })),
       budgets: null,
     }
   }
@@ -717,6 +747,13 @@ export class RiskKernel implements RiskApi {
     })
     this.#broken = next
   }
+
+  /**
+   * The positions that stand, or may, as `account:symbol` with the account in lower case: the kernel notes every
+   * position whose fill it signs before it signs. Reconciliation asks for them when it may have missed the event of a
+   * first fill, in a block nobody could read.
+   */
+  readonly standingPositions = (): string[] => [...this.#o.positions.standing()].sort()
 
   /** The symbols in which reconciliation's difference stands. */
   get broken(): readonly number[] {

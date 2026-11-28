@@ -1,15 +1,4 @@
-// What the second fix of F-34 (8846d80) leaves, tree at 003825b. Found on Claude Fable 5.2.
-// Copy to services/stack/test/ of a tree at that commit and run
-//   node_modules/.bin/vitest run --silent=false test/a-lower-figure-stops-the-desks-own-reductions.test.ts
-// The first case is the control and passes. The second FAILS while the defect is there.
-//
-// The kernel reduces nobody for the budget while the capital the chain shows is clearly under the figure
-// it stands behind at that moment, whoever lowered it. That keeps one key from having the desk close its
-// clients' positions (F-34). The other side of it: after a loss that is real, which the kernel has answered
-// by lowering the capital itself, the same key names a figure a tenth lower still. The chain's figure is now
-// clearly under the kernel's own, so the kernel reduces nobody, although its own figure says that every
-// side is far over its budget. The reductions that the loss called for wait until a person raises the
-// capital through the timelock.
+// After a real loss that the kernel answers by lowering the capital itself, it reduces its clients for the capital it has left, also when one key names a figure a tenth lower still.
 
 import { USD_JPY } from '@desk/params'
 import { TxSender } from '@desk/sdk'

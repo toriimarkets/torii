@@ -1,12 +1,4 @@
-// Second review, services at cb154ad / 2f63f8a; adapted on 21 November to the contracts of 285d4e1 (the step) and of 1bd01a0 (a statement's line). Found on Claude Fable 5.2. Lead V2-3.
-// Copy to services/stack/test/ of a tree at that commit and run
-//   node_modules/.bin/vitest run test/statement-names-a-capital.test.ts
-// It FAILS on the reviewed commit while the defect is there.
-//
-// A statement lowers the capital behind every budget at once, to any figure, and a statement is the
-// attestor's word alone. Since the budget rule, a side that stands over its budget is reduced by the desk.
-// So one key, the attestor's, has the honest desk close its clients' positions: it posts the day's
-// statement before reconciliation does, true in every line but the capital.
+// A statement that names a capital of one dollar, the attestor key's word alone, does not have the desk reduce its clients for the budget.
 
 import { INSTRUMENTS } from '@desk/params'
 import { reconAbi } from '@desk/sdk'
@@ -75,7 +67,7 @@ describe('a statement that names a capital of one dollar', () => {
         budgetUsedLong: 0n,
         budgetUsedShort: 0n,
         mark: (terms.low + terms.high) / 2n,
-        // Since 1bd01a0 a line of a statement says whether a stock closed locked at a limit: none did.
+        // A line of a statement says whether a stock closed locked at a limit: none did.
         closedLocked: 0,
       })
     }
@@ -88,7 +80,7 @@ describe('a statement that names a capital of one dollar', () => {
       chain: null,
     })
     await world.during(chain.public.waitForTransactionReceipt({ hash }), 2_000)
-    // Since 285d4e1 a statement lowers the capital by a step of 5% of the figure it finds, at the most.
+    // A statement lowers the capital by a step of 5% of the figure it finds, at the most.
     expect(await reader.capital()).toBe(1_900_000_000_000n)
 
     // Five minutes of an honest desk.

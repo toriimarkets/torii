@@ -1,14 +1,4 @@
-// What the fix of F-43 (584e8fe) left, at 003825b. On Claude Fable 5.2.
-// Copy to services/stack/test/ of a tree at that commit and run
-//   node_modules/.bin/vitest run --silent=false test/turned-away-address-reduces.test.ts
-// The second case FAILS while the defect is there; the first is the control.
-//
-// The operator turns a network address away for a day. `docs/API.md` says of it: "what only reduces or
-// protects a position is still taken, and so are a withdrawal, its payment and the taking back of a
-// request to close." But the desk reads no account for a caller it turned away: what it keeps is shown as
-// it is. A client behind that address whose position the desk has not read since its fill is judged on
-// the read from before: her order that only reduces "needs a position to reduce", and her request to
-// close finds "no position in this symbol".
+// A client behind a network address that the operator has turned away still gets out, by an order that only reduces and by a request to close.
 
 import { hashCloseRequest, hashOrder, type Order } from '@desk/sdk'
 import { DEFAULT_VOLATILITY } from '@desk/sim'

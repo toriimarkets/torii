@@ -1,13 +1,4 @@
-// Review of the services' fix for F-34 (676b4e5), tree at b02192c. Found on Claude Fable 5.2.
-// Copy to services/stack/test/ of a tree at that commit and run
-//   node_modules/.bin/vitest run --silent=false test/a-figure-the-kernel-named-once.test.ts
-// The last case FAILS while the defect is there.
-//
-// Since the fix the kernel reduces nobody for the budget while the capital the chain shows is clearly
-// under its own figure, with one exception: the chain's figure is the one the kernel itself last lowered
-// the capital to. That figure is written down and never forgotten. So after any loss that the kernel
-// answered and the owner made good, the risk signer's key alone names the same figure again, the kernel
-// takes it for its own word, says nothing, and reduces its clients for a capital it no longer has.
+// A capital the kernel lowered once, after a loss the owner has since made good: the risk signer's key alone naming that figure again reduces nobody.
 
 import { USD_JPY } from '@desk/params'
 import { TxSender } from '@desk/sdk'

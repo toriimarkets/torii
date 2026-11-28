@@ -448,6 +448,11 @@ export async function startStack(
         running.kernel.noteBreaks(symbolIds)
         return Promise.resolve()
       }),
+    standing: () =>
+      call(life, lifeOf('kernel'), unreachable('the risk kernel'), () => {
+        if (!running.kernel) throw new Error('the risk kernel cannot be reached')
+        return Promise.resolve(running.kernel.standingPositions())
+      }),
   })
   /** The risk kernel, as the engine reaches it. A kernel that is away answers nothing, and says so by silence. */
   const riskFor = (life: Life): RiskApi => {

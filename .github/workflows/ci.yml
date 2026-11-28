@@ -25,9 +25,10 @@ jobs:
   test:
     name: Lint and test
     runs-on: ubuntu-24.04
-    # The tests take some twenty-five minutes on a runner, most of it the scenario tests and the
-    # contracts' invariants, and the coverage run follows them.
-    timeout-minutes: 45
+    # The tests take 22 to 33 minutes on a runner, most of it the scenario tests and the contracts'
+    # invariants, and the coverage run follows them. A slow runner takes 1.4 to 1.8 times as long
+    # for the same tests: the limit leaves room for that, so that a slow run does not stop a fix.
+    timeout-minutes: 60
     env:
       FOUNDRY_PROFILE: ci
     steps:

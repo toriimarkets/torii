@@ -94,7 +94,7 @@ describe('orders that only reduce, sent to use the desk up', () => {
       3_000,
     )
     expect(held.status).toBe('filled')
-    // The operator turns the accounts away: since 584e8fe an order that only reduces passes that.
+    // The operator turns the accounts away: an order that only reduces passes that.
     // RV_TURN=0 leaves them as they are, to see what the minute after five refusals does alone.
     // RV_TURN=callers turns the network addresses away as well.
     // RV_TURN_AT=<minute> turns the accounts and the network addresses away at that minute of the run, as an

@@ -1,5 +1,7 @@
+import type { VirtualChain } from '@desk/localchain'
 import { STOCKS, USD_JPY } from '@desk/params'
 import { DEFAULT_VOLATILITY } from '@desk/sim'
+import { createPublicClient, custom } from 'viem'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { apiOf, type DeskApi, type DeskClient } from '../src/index.ts'
@@ -200,4 +202,103 @@ describe('a visitor who looks costs the node nothing', () => {
     // An account the desk knows is shown as it was read.
     expect((await api.account(alice.address)).address).toBe(alice.address)
   })
+})
+
+/**
+ * A node of the events may refuse the logs of a block for good, and anybody can make a block heavy with events of the
+ * vault. Each service goes past such a block and reads again what it keeps, at most once every half minute for however
+ * many blocks. What that adds to the requests the desk sends its node, requests for logs aside, has a ceiling here, and
+ * docs/OPERATIONS.md states it: on a host the requests for logs go to the chain's public endpoint, counted apart.
+ */
+describe('blocks the node of the events refuses add a bounded count of reads', () => {
+  /** The most that ten minutes of a refused block every fifteen seconds may add, all services together: 93 when measured. */
+  const PASSED_TEN_MINUTES = 120
+  let world: World
+  const refusing = { from: undefined as bigint | undefined, every: 15n }
+  /** Every service's connection refuses the logs of any stretch that holds a refused block, whatever it asks. */
+  const refusedFrom = (chain: VirtualChain): VirtualChain => ({
+    ...chain,
+    clientsFor: (name, gone) => {
+      const own = chain.clientsFor(name, gone)
+      if (name === 'clients' || name === 'test') return own
+      const request = async ({ method, params }: { method: string; params?: unknown }) => {
+        const first = refusing.from
+        if (method === 'eth_getLogs' && first !== undefined) {
+          const [filter] = params as [{ fromBlock?: string; toBlock?: string }]
+          const from = BigInt(filter.fromBlock ?? '0x0')
+          const to =
+            filter.toBlock === undefined || filter.toBlock === 'latest'
+              ? undefined
+              : BigInt(filter.toBlock)
+          const start = from > first ? from : first
+          const past = (start - first) % refusing.every
+          const next = past === 0n ? start : start + refusing.every - past
+          if (to === undefined || next <= to) throw new Error('the answer is too large')
+        }
+        return own.public.request({ method, params } as never)
+      }
+      return {
+        ...own,
+        public: createPublicClient({
+          chain: chain.chain,
+          transport: custom({ request }, { retryCount: 0 }),
+        }),
+      }
+    },
+  })
+  /** What the services have sent their node so far, requests for logs aside, by service and method. */
+  const byMethod = (): Map<string, number> => {
+    const out = new Map<string, number>()
+    for (const [who, methods] of world.chain.rpcCounts) {
+      if (who === 'clients' || who === 'test') continue
+      for (const [method, count] of methods) {
+        if (method !== 'eth_getLogs') out.set(`${who} ${method}`, count)
+      }
+    }
+    return out
+  }
+  const asked = (): number => [...byMethod().values()].reduce((a, b) => a + b, 0)
+
+  beforeAll(async () => {
+    world = await startWorld({ volatility: STILL, reached: refusedFrom })
+    const trader = await world.client('bot 1')
+    await world.goTo(world.at(0, 0.05))
+    const filled = await world.during(
+      trader.order({ symbolId: USD_JPY.id, isBuy: true, size: 1_000n }),
+      3_000,
+    )
+    expect(filled.status).toBe('filled')
+  }, 240_000)
+
+  afterAll(async () => {
+    await world.stop()
+  })
+
+  it('ten minutes of a refused block every fifteen seconds add a bounded count to the same ten minutes a day before', async () => {
+    const { chain } = world
+    // The same ten minutes of two days, from the morning session into the lunch break: the day's own work is the same.
+    await world.goTo(world.at(1, 0.05))
+    const quietFrom = asked()
+    await world.goTo(world.at(1, 0.05) + 600_000)
+    const quiet = asked() - quietFrom
+    await world.goTo(world.at(2, 0.05))
+    refusing.from = (await chain.public.getBlockNumber()) + 1n
+    const refusedFromCount = asked()
+    const before = byMethod()
+    await world.goTo(world.at(2, 0.05) + 600_000)
+    const added = asked() - refusedFromCount - quiet
+    const wentPast = world.lines.filter((line) =>
+      line.event.endsWith('the watch went past it'),
+    ).length
+    const spent = [...byMethod()]
+      .map(([key, count]) => [key, count - (before.get(key) ?? 0)] as const)
+      .filter(([, count]) => count > 0)
+      .sort((one, other) => other[1] - one[1])
+    console.log(
+      `the ten minutes a day before: ${String(quiet)}; with a block refused every fifteen seconds: ${String(quiet + added)}; added: ${String(added)}; blocks gone past, all services: ${String(wentPast)}; by service and method: ${JSON.stringify(spent)}`,
+    )
+    // Each of the three services that follow the events went past some forty blocks.
+    expect(wentPast).toBeGreaterThanOrEqual(3 * 30)
+    expect(added).toBeLessThanOrEqual(PASSED_TEN_MINUTES)
+  }, 600_000)
 })

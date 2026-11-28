@@ -1,7 +1,7 @@
 import type { Journal } from '@desk/runtime'
 import type { Address } from 'viem'
 import type { DeskReader, OnchainPosition } from './reader.ts'
-import type { ChainWatch, DeskEvent } from './watch.ts'
+import type { ChainWatch, DeskEvent, PassedBlock } from './watch.ts'
 
 export interface OpenPosition {
   readonly account: Address
@@ -80,6 +80,11 @@ export class PositionIndex {
   readonly #booksFrom = new Map<string, bigint>()
   /** Reads of touched positions that are on their way. */
   #reading: Promise<unknown> | undefined
+  /** Reads of takeover books that are on their way, by book, each with the least block it was asked to be of. */
+  readonly #booksReading = new Map<
+    string,
+    { readonly read: Promise<TakeoverBook>; readonly from: bigint }
+  >()
   /** When an audit last read each position, by the service's clock. */
   readonly #auditedAtMs = new Map<string, number>()
   /** How often each position was marked to be read again: an audit's read of one marked meanwhile is not kept. */
@@ -102,6 +107,37 @@ export class PositionIndex {
     watch.on((events) => {
       this.#heard(events)
     })
+    // A block the watch went past without its events may have changed any position, and any takeover book.
+    watch.onPassed((block) => {
+      this.everythingChanged(block)
+    })
+  }
+
+  /**
+   * Marks every position the index knows, and every takeover book, as changed at `atLeast`: each is read again, and a
+   * read of an earlier block does not count. For a block whose events nobody heard, and for whoever must build on
+   * the chain's state without the latest events. A change an audit found at or after that block may be told of by
+   * the block's events, which nobody will hear: it is no longer held against the node of the events.
+   */
+  everythingChanged(atLeast = 0n): void {
+    for (const key of this.#known.keys()) this.#mark(key, atLeast)
+    for (const key of [...this.#books.keys(), ...this.#booksFrom.keys()]) {
+      this.#books.delete(key)
+      this.#markBook(key, atLeast)
+    }
+    for (const [key, found] of this.#unexplained) {
+      if (found.atBlock >= atLeast) this.#unexplained.delete(key)
+    }
+  }
+
+  /** When the watch last read the chain's events up to its latest block, by the service's clock. */
+  get eventsReadAtMs(): number | undefined {
+    return this.#watch.lastReadAtMs
+  }
+
+  /** The blocks the watch went past because the node would not serve their events, the latest last. */
+  get passed(): readonly PassedBlock[] {
+    return this.#watch.passed
   }
 
   /** How many positions the index knows of: as many as it has written down. */
@@ -350,22 +386,59 @@ export class PositionIndex {
     return open
   }
 
-  /** A takeover book, read again only after an event that changed it, or after it was marked. */
+  /**
+   * A takeover book, read again only after an event that changed it, or after it was marked. Every other book that is
+   * marked and not on its way is read in the same request: after a block gone past that is every book the index knows,
+   * in one request, not one a book, however the books are asked for, one after another or all at once.
+   */
   async takeoverBook(reader: DeskReader, symbolId: bigint, isLong: boolean): Promise<TakeoverBook> {
     const key = `${symbolId}:${isLong}`
     const known = this.#books.get(key)
     if (known) return known
-    const fresh = reader.fresh()
-    const [book, at] = await Promise.all([
-      fresh.takeoverBook(symbolId, isLong),
-      fresh.blockOfRead().catch(() => undefined),
-    ])
-    // Kept only if it is as new as the event that changed it. Otherwise it is read again at the next ask.
-    const from = this.#booksFrom.get(key) ?? 0n
-    if (from === 0n || (at !== undefined && at >= from)) {
-      this.#books.set(key, book)
-      this.#booksFrom.delete(key)
+    // A read on its way is joined unless the book was marked again since it was asked for.
+    const current = (one: string): boolean => {
+      const onItsWay = this.#booksReading.get(one)
+      return onItsWay !== undefined && (this.#booksFrom.get(one) ?? 0n) <= onItsWay.from
     }
-    return book
+    const onItsWay = this.#booksReading.get(key)
+    if (onItsWay && current(key)) return onItsWay.read
+    const keys = [
+      key,
+      ...[...this.#booksFrom.keys()].filter(
+        (one) => one !== key && !this.#books.get(one) && !current(one),
+      ),
+    ]
+    const fresh = reader.fresh()
+    // Every read asked for before any is awaited: one request, and all of one block.
+    const block = fresh.blockOfRead().catch(() => undefined)
+    const reads = keys.map((one) => {
+      const [symbol = '0', long] = one.split(':')
+      const asked = this.#booksFrom.get(one) ?? 0n
+      const read = (async (): Promise<TakeoverBook> => {
+        const [book, at] = await Promise.all([
+          fresh.takeoverBook(BigInt(symbol), long === 'true'),
+          block,
+        ])
+        // Kept only if it is as new as the event that changed it. Otherwise it is read again at the next ask.
+        const from = this.#booksFrom.get(one) ?? 0n
+        if (from === 0n || (at !== undefined && at >= from)) {
+          this.#books.set(one, book)
+          this.#booksFrom.delete(one)
+        }
+        return book
+      })()
+      this.#booksReading.set(one, { read, from: asked })
+      read
+        .finally(() => {
+          if (this.#booksReading.get(one)?.read === read) this.#booksReading.delete(one)
+        })
+        .catch(() => undefined)
+      return read
+    })
+    // A book read along with this one that fails is read again at its own next ask.
+    for (const other of reads.slice(1)) other.catch(() => undefined)
+    const [wanted] = reads
+    if (!wanted) throw new Error('no takeover book was asked for')
+    return wanted
   }
 }
