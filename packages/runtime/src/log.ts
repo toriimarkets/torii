@@ -1,3 +1,5 @@
+import type { LogFiles } from './log-files.ts'
+
 /** What a log line may carry besides its text. Bigints are written as decimal text. */
 export type LogFields = Readonly<Record<string, unknown>>
 
@@ -67,20 +69,24 @@ export function createLogger(sink: (line: LogLine) => void, base: LogFields = {}
   }
 }
 
-/** Writes each line as JSON to standard output, with the time it was written. */
-export function jsonLogger(now: () => number): Logger {
+/**
+ * Writes each line as JSON to standard output, with the time it was written, and the same line to the service's
+ * log files if it is given them.
+ */
+export function jsonLogger(now: () => number, files?: LogFiles): Logger {
   return createLogger((line) => {
     const fields = Object.fromEntries(
       Object.entries(line.fields).map(([key, value]) => [key, printable(value)]),
     )
-    console.log(
-      JSON.stringify({
-        time: new Date(now()).toISOString(),
-        level: line.level,
-        event: line.event,
-        ...fields,
-      }),
-    )
+    const timeMs = now()
+    const text = JSON.stringify({
+      time: new Date(timeMs).toISOString(),
+      level: line.level,
+      event: line.event,
+      ...fields,
+    })
+    console.log(text)
+    files?.write(text, timeMs)
   })
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { localAccount } from '@desk/localchain'
 import {
+  declarationText,
   deskCalls,
   hashPermit,
   hashQuote,
@@ -201,6 +202,15 @@ describe('the desk as five processes', () => {
       signature,
     })
     expect(deposit.status).toBe('success')
+    // Before its first position the account declares that its owner is not a U.S. person and not in the United
+    // States: signed here by its own key, as a front end has its session key sign it.
+    const declared = await post<{ account: string; declaredAtMs: number }>('/v1/declarations', {
+      account: alice.address,
+      signature: await alice.signMessage({
+        message: declarationText(alice.address, config.chainId),
+      }),
+    })
+    expect(declared.account).toBe(alice.address)
 
     const result = await bought(alice, FX, 2_000n)
     expect(result.status, result.detail).toBe('filled')

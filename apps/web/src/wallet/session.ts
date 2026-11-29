@@ -1,5 +1,6 @@
 import {
   CLOSE_REQUEST_TYPES,
+  declarationText,
   MARGIN_ADD_TYPES,
   PERMIT_TYPES,
   SESSION_TYPES,
@@ -272,6 +273,17 @@ export interface OrderInput {
   readonly worstPrice: bigint
   readonly marginBps: bigint
   readonly reduceOnly: boolean
+}
+
+/**
+ * Has the session key sign the declaration that the wallet's owner is not a U.S. person and not in the United
+ * States, and gives it to the desk, which keeps it with the wallet's address and the time: the account opens its
+ * first position after it. The wallet is not asked again: the key it signed for signs this, as it signs orders.
+ */
+export async function declare(session: Session, config: ConfigView): Promise<void> {
+  const message = declarationText(session.trader, config.chainId)
+  const signature = await session.key.signMessage({ message })
+  await desk.declare({ account: session.trader, signature })
 }
 
 /** Signs an order with the session key and sends it. The answer says what became of it. */

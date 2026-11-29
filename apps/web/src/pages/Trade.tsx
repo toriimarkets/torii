@@ -2,7 +2,7 @@ import { ApiError, hashQuote, signerOf } from '@desk/sdk/client'
 import { domainOf } from '@desk/stack/client'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useAccountView, useQuotes } from '../api/hooks.ts'
+import { useAccountView, useHere, useQuotes } from '../api/hooks.ts'
 import { BandRuler } from '../components/BandRuler.tsx'
 import { QuoteBoard } from '../components/QuoteBoard.tsx'
 import { Receipt } from '../components/Receipt.tsx'
@@ -16,6 +16,7 @@ import { reachInWords } from '../reach.ts'
 import type { ConfigView, OrderResult, SymbolsView, Wire } from '../types.ts'
 import { useRulerSize } from '../useRulerSize.ts'
 import {
+  declare,
   depositAll,
   forgetSession,
   loadSession,
@@ -60,6 +61,7 @@ export function Trade(props: {
 
   const account = useAccountView(wallet.address, ordering)
   const quotes = useQuotes(symbol?.id ?? 3, size)
+  const here = useHere()
 
   // The ruler is drawn in the box its column has room for, so that its figures stay readable.
   const [rulerRef, rulerSize] = useRulerSize<HTMLElement>()
@@ -107,13 +109,18 @@ export function Trade(props: {
   // The collateral before the session: the desk registers a session key only for a wallet that has had the
   // faucet's grant or holds a deposit. Neither needs a session: the faucet asks nothing, and the deposit is
   // a permit the wallet signs.
+  // Before its first position an account declares that its owner is not a U.S. person and not in the United
+  // States. From the United States nothing opens and no declaration is taken: the ticket goes on to the order,
+  // and what reduces a position is taken.
   const step: Step = !wallet.address
     ? 'connect'
     : !funded
       ? 'collateral'
       : !session
         ? 'session'
-        : null
+        : here.data?.opens !== false && account.data?.declaredAtMs === null
+          ? 'declare'
+          : null
 
   /** Does what stands between the visitor and an order. Whatever fails is said in a sentence. */
   const act = async (work: () => Promise<void>): Promise<void> => {
@@ -139,6 +146,12 @@ export function Trade(props: {
     if (step === 'session') {
       void act(async () => {
         setSession(await startSession(wallet, config))
+      })
+      return
+    }
+    if (step === 'declare' && session) {
+      void act(async () => {
+        await declare(session, config)
       })
       return
     }

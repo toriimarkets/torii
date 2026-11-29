@@ -4,9 +4,11 @@ import { STARTING_VALUES, type ClockConfig } from '@desk/params'
 import {
   fileStore,
   jsonLogger,
+  logFilesIn,
   RecentCount,
   systemScheduler,
   type Logger,
+  type LogFiles,
   type Scheduler,
   type Store,
 } from '@desk/runtime'
@@ -161,7 +163,7 @@ export interface ProcessBase {
  */
 export function processBase(service: Caller, env: Env): ProcessBase {
   const scheduler = systemScheduler
-  const logger = jsonLogger(scheduler.now).with({ service })
+  const logger = jsonLogger(scheduler.now, logFilesOf(service, env)).with({ service })
   const deployment = parseDeployment(
     JSON.parse(readFileSync(setting(env, 'DESK_DEPLOYMENT'), 'utf8')) as unknown,
   )
@@ -278,9 +280,18 @@ export function endOnWhatNobodyHandled(logger: Logger): void {
   process.on('unhandledRejection', end)
 }
 
+/**
+ * Where a service writes its log beside standard output: `logs/<service>` in its data directory, a file a day,
+ * kept a week and held to 32 MiB a day (`logFilesIn`). Nowhere, for a process that is told of no data directory.
+ */
+export function logFilesOf(service: string, env: Env): LogFiles | undefined {
+  const directory = env.DESK_DATA_DIR
+  return directory ? logFilesIn(path.join(directory, 'logs', service)) : undefined
+}
+
 /** Runs a service until the process is told to end, and ends it on a failure nobody handled. */
 export function run(name: string, start: (env: Env) => Promise<() => Promise<void> | void>): void {
-  const logger = jsonLogger(Date.now).with({ service: name })
+  const logger = jsonLogger(Date.now, logFilesOf(name, process.env)).with({ service: name })
   endOnWhatNobodyHandled(logger)
   start(process.env).then(
     (stop) => {

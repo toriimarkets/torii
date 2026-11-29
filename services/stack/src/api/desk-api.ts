@@ -49,6 +49,8 @@ import {
 } from '@desk/risk'
 import type { Logger, Scheduler } from '@desk/runtime'
 import {
+  declarationDigest,
+  DECLARE_FIRST,
   hashCloseRequest,
   hashMarginAdd,
   hashPermit,
@@ -60,6 +62,7 @@ import {
   addressPositionsFullDetail,
   positionsFullDetail,
   LOCK,
+  NOT_IN_THE_UNITED_STATES,
   signerOf,
   SYMBOL_STATE,
   TRY_AGAIN,
@@ -115,6 +118,7 @@ import {
   type WorkKind,
 } from './visitors.ts'
 import type { NodeDetail } from '../wire/ports.ts'
+import { NotKnownCountries, type Country } from './where.ts'
 
 /** What the open API is served from. */
 export interface ApiSources {
@@ -831,6 +835,24 @@ export interface AccountView {
   readonly positions: readonly PositionView[]
   /** What the chain has taken for this account, newest first. */
   readonly history: readonly HistoryEntry[]
+  /**
+   * When the account declared that its owner is not a U.S. person and not in the United States. Null: it has not,
+   * and an order of it that opens a position is refused until it has.
+   */
+  readonly declaredAtMs: number | null
+}
+
+/** What `GET /v1/here` answers: what the open API takes from the network address the request came from. */
+export interface HereView {
+  /** Whether an order that opens a position is taken from there: from anywhere but the United States. */
+  readonly opens: boolean
+}
+
+/** What `POST /v1/declarations` answers. */
+export interface DeclarationView {
+  readonly account: Address
+  /** When the account declared: now, or when it first did. */
+  readonly declaredAtMs: number
 }
 
 export interface RiskView {
@@ -998,6 +1020,8 @@ export class DeskApi {
   readonly #orders: OrderOutcomes
   /** The orders that only reduce which each account has had taken lately: their own allowance. */
   readonly #reduceOnly: ReduceOnlyAllowance
+  /** The orders that may open from network addresses whose country is not known: taken, and counted. */
+  readonly #notKnown: NotKnownCountries
   /**
    * The orders that only reduce which each account sent past its own allowance, its own share, or its part of what
    * reduces while the desk is busy: five in a minute turn its orders that only reduce away for a minute.
@@ -1085,6 +1109,7 @@ export class DeskApi {
     this.#refusals = new Refusals(scheduler.now)
     this.#orders = new OrderOutcomes(scheduler.now)
     this.#reduceOnly = new ReduceOnlyAllowance(scheduler.now)
+    this.#notKnown = new NotKnownCountries(scheduler, sources.logger)
     this.#pastItsOwn = new Refusals(scheduler.now)
     this.#topUps = new Allowance(scheduler.now, STARTING_VALUES.marginTopUpsAnAccount)
     this.#exits = new Allowance(scheduler.now, STARTING_VALUES.exitsAnAccount)
@@ -1597,9 +1622,14 @@ export class DeskApi {
    * An order that can be refused without the chain is refused without the chain: for what the desk
    * keeps of the account and of the symbol, for an address that is turned away after its refusals, and
    * for a desk that has asked its node as much as it may. Only what passes all three is worked.
+   * An order that comes through the open API's server opens nothing from a network address in the United States,
+   * nor before its account has declared that its owner is not a U.S. person and not in the United States. What it
+   * closes is taken all the same, from anywhere: the engine fills that part of it, and opens nothing.
    * @param caller Who sends it, as the open API names its callers. Left out by the desk's own code.
+   * @param where The country of the network address it came from, which the open API's server finds for every
+   * request it takes. Left out by the desk's own code.
    */
-  async order(input: unknown, caller?: string): Promise<OrderResult> {
+  async order(input: unknown, caller?: string, where?: Country): Promise<OrderResult> {
     const body = fields(input)
     const given = fields(body.order)
     const order: Order = {
@@ -1620,6 +1650,11 @@ export class DeskApi {
     engine.mustBeSigned(order, signature)
     // The desk's own labelled bots play its drills: no refusal is held against them, and they have no share.
     const own = labels.bots.has(order.trader.toLowerCase())
+    // Why what comes through the server may open nothing. The desk's own labelled bots open where the drills need.
+    const barred =
+      own || where === undefined || order.reduceOnly
+        ? undefined
+        : this.#mayNotOpen(order.trader, where, caller)
     // A turn-away of the account stops whatever it sends but what gets it out, its orders that only reduce among
     // them. Behind an address that is turned away, an account that is not and has deposited still reduces by order,
     // within the address's tenth. And the minute after five refusals of the account holds every order of it. That of
@@ -1643,6 +1678,9 @@ export class DeskApi {
       if (!own && caller !== undefined) this.#refusals.note(`caller:${caller}`, used.detail)
       return { ...used, status: 'rejected' }
     }
+    // An order that may open nothing and that what is kept of its account shows to reduce nothing is refused at once,
+    // at no cost: it is nobody's doing that needs holding against anybody.
+    if (barred && !(await this.#mayReduce(order))) return { ...barred, status: 'rejected' }
     // A place of the account's allowance of orders that only reduce, given back if nothing was asked of the node.
     let allowance: { readonly giveBack: () => void } | null = null
     if (!own) {
@@ -1703,7 +1741,7 @@ export class DeskApi {
     // allowance is not given back, for the refusal is the order's own.
     const asked = { node: false }
     try {
-      kept = await this.#refusedByWhatIsKept(order, caller, own, asked)
+      kept = await this.#refusedByWhatIsKept(order, caller, own, asked, barred)
     } catch (error) {
       if (!asked.node) allowance?.giveBack()
       if (error instanceof InvalidRequestError) refused(sentence(error.message), malformed, false)
@@ -1742,6 +1780,7 @@ export class DeskApi {
         order,
         signature,
         caller === undefined ? undefined : callerKey(caller),
+        barred,
       )
     } catch (error) {
       room.done(NODE_COST.orderRefused)
@@ -1770,6 +1809,35 @@ export class DeskApi {
   }
 
   /**
+   * Why an order that comes through the open API's server may open nothing: it came from a network address in the
+   * United States, or its account has not declared that its owner is not a U.S. person and not in the United States.
+   * One from an address whose country is not known may open, as one from anywhere else, and is counted.
+   */
+  #mayNotOpen(trader: Address, where: Country, caller: string | undefined): Rejection | undefined {
+    if (where === 'US') return refuse('UNITED_STATES', NOT_IN_THE_UNITED_STATES)
+    if (this.#s.engine.declarations.at(trader) === undefined) {
+      return refuse('DECLARATION_NEEDED', DECLARE_FIRST)
+    }
+    if (where === 'unknown') this.#notKnown.note(caller ?? 'unknown')
+    return undefined
+  }
+
+  /**
+   * Whether an order may reduce a position of its account, as far as what is kept of the account and that nothing
+   * has changed since says: it is against a position the account holds. Where nothing such is kept, it may: the
+   * account is read before the order is judged, and the engine opens nothing of an order that may open nothing.
+   */
+  async #mayReduce(order: Order): Promise<boolean> {
+    const kept = this.#accounts.current(order.trader)
+    if (kept === undefined) return true
+    const facts = await kept.catch(() => undefined)
+    if (facts === undefined) return true
+    const index = INSTRUMENTS.findIndex((one) => BigInt(one.id) === order.symbolId)
+    const held = facts.positions[index]?.size ?? 0n
+    return held !== 0n && held > 0n !== order.isBuy
+  }
+
+  /**
    * Why an order cannot be filled, as far as what the desk keeps of the chain says already. Nothing
    * is asked of the node for it but the one read of an account that was not read before, or that
    * something has changed since. Among it a budget without room for the order, a side whose places are
@@ -1785,6 +1853,7 @@ export class DeskApi {
    * else, `ORDER_USED` in the engine's words: once its fill is in a block, the order and its signature are
    * anybody's to send again. Judged by what is kept of the account, the replay of a filled closing order would
    * be a reduce-only order with nothing to reduce, and held against its trader.
+   * @param barred Why the order may open nothing, if it may not: refused for it once it is known to reduce nothing.
    * @returns Null if what is kept does not refuse it.
    * @throws {InvalidRequestError} for a reduce-only order of an account that holds nothing to reduce, by a read of it
    * that nothing has changed since.
@@ -1794,6 +1863,7 @@ export class DeskApi {
     caller: string | undefined,
     own: boolean,
     asked: { node: boolean },
+    barred?: Rejection,
   ): Promise<Rejection | null> {
     const { engine, limits, clock } = this.#s
     const index = INSTRUMENTS.findIndex((one) => BigInt(one.id) === order.symbolId)
@@ -1830,7 +1900,7 @@ export class DeskApi {
       if (order.reduceOnly) {
         throw new InvalidRequestError('a reduce-only order needs a position to reduce')
       }
-      return refuse('MARGIN_INSUFFICIENT', NO_DEPOSIT_SEEN)
+      return barred ?? refuse('MARGIN_INSUFFICIENT', NO_DEPOSIT_SEEN)
     }
     let facts: AccountFacts
     try {
@@ -1860,6 +1930,8 @@ export class DeskApi {
       if (this.#accounts.current(order.trader) === undefined) return null
       throw new InvalidRequestError('a reduce-only order needs a position to reduce')
     }
+    // From here the order can only open.
+    if (barred) return barred
     // The kernel first: what it says may be that the limits have moved, and then they are read again.
     const kernel = await this.#kernel()
     // Without the kernel the engine refuses the order itself, at no cost, and says so in its own words.
@@ -2116,7 +2188,62 @@ export class DeskApi {
       faucetClaimed,
       positions: open,
       history: engine.history.of(account, 100),
+      declaredAtMs: engine.declarations.at(account) ?? null,
     }
+  }
+
+  /**
+   * How many orders that may open came from network addresses whose country is not known, since the open API
+   * started: they are taken as from anywhere else, and counted. For the operator, and for tests.
+   */
+  fromNoKnownCountry(): number {
+    return this.#notKnown.inAll
+  }
+
+  /**
+   * What the open API takes from the network address a request came from: an order that opens a position is taken
+   * from anywhere but the United States. It asks nobody.
+   * @param where The country of that address, as the open API's server finds it.
+   */
+  here(where?: Country): HereView {
+    return { opens: where !== 'US' }
+  }
+
+  /**
+   * Takes the declaration of an account that its owner is not a U.S. person and not in the United States: the
+   * account opens its first position after it. A key that signs for the account signs it as a personal message
+   * (`declarationText`), the account's own or a session key of it that the desk knows, and the account has
+   * deposited, so that what is written down grows with the depositors and no faster. It is written down before it
+   * is answered, and it asks nothing of the node. One given again stands at the time of the first.
+   * @param caller Who sends it, as the open API names its callers.
+   * @param where The country of the network address it came from, as the open API's server finds it.
+   * @throws {InvalidRequestError} for one from a network address in the United States, for an account that has not
+   * deposited, and for one that no key of the account signed.
+   */
+  declare(input: unknown, caller?: string, where?: Country): DeclarationView {
+    const body = fields(input)
+    const account = address(body.account, 'account')
+    const signature = hex(body.signature, 'signature')
+    if (where === 'US') {
+      throw new InvalidRequestError(
+        'opening positions is not available in the United States, and no declaration is taken from there',
+      )
+    }
+    const digest = declarationDigest(account, this.#s.deployment.chainId)
+    const signer = signedBy(digest, signature)
+    if (signer === null || !this.#depositorSigned(account, digest, signature)) {
+      throw this.#keptRefusal(
+        'a declaration is taken for an account that has deposited, signed by its own key or by a session key of it that the desk knows',
+        caller,
+      )
+    }
+    const declaredAtMs = this.#s.engine.declarations.note(
+      account,
+      signer,
+      signature,
+      this.#s.scheduler.now(),
+    )
+    return { account, declaredAtMs }
   }
 
   // ------------------------------------------------------------------ the desk

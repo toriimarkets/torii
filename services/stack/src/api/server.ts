@@ -9,6 +9,7 @@ import type { DeskApi } from './desk-api.ts'
 import { toJson } from './json.ts'
 import { TooBusyError } from './kept.ts'
 import { TurnedAwayError } from './visitors.ts'
+import { loadCountries, type Countries, type Country } from './where.ts'
 
 /** How many requests one address may make of each kind: so many in so many milliseconds. */
 export interface RateLimits {
@@ -75,6 +76,11 @@ export interface ApiServerOptions {
    * it the address of the connection counts.
    */
   readonly clientAddressHeader?: string
+  /**
+   * Where a caller's network address is: nothing opens from the United States. Default: the table in
+   * `services/stack/data`, made from the release of the country file its manifest names.
+   */
+  readonly countries?: Countries
   /** The most connections the stream holds at once, and the most from one address. */
   readonly maxStreams?: number
   readonly maxStreamsPerAddress?: number
@@ -87,7 +93,7 @@ export interface ApiServer {
 }
 
 type Kind = keyof RateLimits
-type Handler = (input: unknown, part: string, who: string) => unknown
+type Handler = (input: unknown, part: string, who: string, where: Country) => unknown
 
 const MAX_BODY = 16_384
 
@@ -156,15 +162,19 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
   const { api, scheduler, logger } = options
   const limiter = new Limiter(options.limits ?? DEFAULT_RATE_LIMITS, scheduler.now)
   const header = options.clientAddressHeader?.toLowerCase()
+  const countries = options.countries ?? loadCountries()
 
-  // Who a request is from, by the key its network address is counted by: every limit by address, the open
-  // API's and the stream's, goes by it. An IPv6 address counts by its /64, which one host may hold whole.
-  const whoIs = (request: IncomingMessage): string => {
+  // The network address a request is from: the one the proxy names in its header, or that of the connection. No
+  // other header counts, whatever a caller writes in it. A header that names more than one address is no answer:
+  // which of them the proxy wrote depends on the proxy, and one of them is the caller's own. Null for that.
+  const addressOf = (request: IncomingMessage): string | null => {
     const named = header ? request.headers[header] : undefined
-    const first = (Array.isArray(named) ? named[0] : named)?.split(',')[0]?.trim()
-    return callerKey(
-      first && first.length > 0 ? first : (request.socket.remoteAddress ?? 'unknown'),
-    )
+    const written = (Array.isArray(named) ? named : named === undefined ? [] : [named])
+      .flatMap((one) => one.split(','))
+      .map((one) => one.trim())
+      .filter((one) => one.length > 0)
+    if (written.length > 1) return null
+    return written[0] ?? request.socket.remoteAddress ?? 'unknown'
   }
 
   const gets: Record<string, { kind: Kind; handle: Handler }> = {
@@ -176,11 +186,19 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
     '/v1/stats': { kind: 'read', handle: () => api.stats() },
     '/v1/drills': { kind: 'read', handle: () => api.drills() },
     '/v1/faucet': { kind: 'read', handle: () => api.faucetView() },
+    '/v1/here': { kind: 'read', handle: (_input, _part, _who, where) => api.here(where) },
     '/v1/accounts/': { kind: 'read', handle: (_input, part, who) => api.account(part, who) },
   }
   const posts: Record<string, { kind: Kind; handle: Handler }> = {
     '/v1/quotes': { kind: 'quote', handle: (input) => api.quotes(input) },
-    '/v1/orders': { kind: 'order', handle: (input, _part, who) => api.order(input, who) },
+    '/v1/orders': {
+      kind: 'order',
+      handle: (input, _part, who, where) => api.order(input, who, where),
+    },
+    '/v1/declarations': {
+      kind: 'relay',
+      handle: (input, _part, who, where) => api.declare(input, who, where),
+    },
     '/v1/faucet': { kind: 'faucet', handle: (input, _part, who) => api.faucet(input, who) },
     '/v1/deposits': { kind: 'relay', handle: (input, _part, who) => api.deposit(input, who) },
     '/v1/sessions': { kind: 'relay', handle: (input, _part, who) => api.session(input, who) },
@@ -245,7 +263,20 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
       fail(response, 404, 'NOT_FOUND', 'There is nothing at this address.')
       return
     }
-    const who = whoIs(request)
+    // Who a request is from, by the key its network address is counted by: every limit by address, the open API's and
+    // the stream's, goes by it. An IPv6 address counts by its /64, which one host may hold whole. A request whose
+    // address is a list is refused, and costs nothing.
+    const address = addressOf(request)
+    if (address === null) {
+      fail(
+        response,
+        400,
+        'INVALID_REQUEST',
+        'The request names more than one network address for its caller.',
+      )
+      return
+    }
+    const who = callerKey(address)
     if (!limiter.allow(who, route.kind)) {
       fail(response, 429, 'RATE_LIMIT', 'Too many requests. Try again in a moment.')
       return
@@ -267,7 +298,9 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
           throw new InvalidRequestError('the body is JSON')
         }
       }
-      send(response, 200, await route.handle(input, part, who))
+      // Where it is from, by the same address: an order that opens a position is taken from anywhere but the United
+      // States, and an address whose country is not known is taken as from anywhere else.
+      send(response, 200, await route.handle(input, part, who, countries.of(address)))
     } catch (error) {
       if (error instanceof InvalidRequestError) {
         fail(response, 400, 'INVALID_REQUEST', error.message)
@@ -317,7 +350,12 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
   const mostEach = options.maxStreamsPerAddress ?? 10
   const stream = new WebSocketServer({ noServer: true, maxPayload: 1_024 })
   http.on('upgrade', (request, socket, head) => {
-    const who = whoIs(request)
+    const address = addressOf(request)
+    if (address === null) {
+      socket.destroy()
+      return
+    }
+    const who = callerKey(address)
     const mine = [...sockets.values()].filter((one) => one.who === who).length
     if (
       (request.url ?? '').split('?')[0] !== '/v1/stream' ||
@@ -370,7 +408,7 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
 
   await listenOn(http, options.port, options.host)
   const { port } = http.address() as AddressInfo
-  logger.info('the open API is listening', { port })
+  logger.info('the open API is listening', { port, countriesOfRelease: countries.release })
   return {
     port,
     http,

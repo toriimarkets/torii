@@ -1,3 +1,4 @@
+import { DECLARATION } from '@desk/sdk/client'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { leverage as showLeverage, percent, price, unitOf, usd, whole } from '../format.ts'
 import type { AccountView, SymbolView, Wire } from '../types.ts'
@@ -17,7 +18,7 @@ export interface TicketPreview {
 }
 
 /** What stands between the visitor and an order, in the order it is dealt with. Null: nothing does. */
-export type Step = 'connect' | 'session' | 'collateral' | null
+export type Step = 'connect' | 'session' | 'collateral' | 'declare' | null
 
 const USD = 1_000_000n
 const BPS = 10_000n
@@ -56,6 +57,8 @@ export function Ticket(props: {
   const [sizeText, setSizeText] = useState(() => symbol.quoteSizes[0] ?? symbol.sizeStep)
   const [leverageX100, setLeverageX100] = useState(200)
   const [slippageBps, setSlippageBps] = useState(30)
+  /** Whether the visitor has ticked the declaration, before the account's first position. */
+  const [declared, setDeclared] = useState(false)
 
   // Another symbol: its own smallest size.
   useEffect(() => {
@@ -146,7 +149,9 @@ export function Ticket(props: {
         ? 'Sign once to start a session'
         : props.step === 'collateral'
           ? 'Get 5,000 test collateral'
-          : `${isBuy ? 'Buy' : 'Sell'} ${size === null ? '' : whole(size)} ${name}`
+          : props.step === 'declare'
+            ? 'Confirm and continue'
+            : `${isBuy ? 'Buy' : 'Sell'} ${size === null ? '' : whole(size)} ${name}`
 
   return (
     <form
@@ -155,6 +160,7 @@ export function Ticket(props: {
       onSubmit={(event) => {
         event.preventDefault()
         if (props.step !== null) {
+          if (props.step === 'declare' && !declared) return
           props.onStep()
           return
         }
@@ -347,10 +353,26 @@ export function Ticket(props: {
         </div>
       </dl>
 
+      {props.step === 'declare' && (
+        <label className="declaration">
+          <input
+            type="checkbox"
+            checked={declared}
+            onChange={(event) => {
+              setDeclared(event.target.checked)
+            }}
+          />
+          <span>{DECLARATION}</span>
+        </label>
+      )}
       <button
         type="submit"
         className="primary"
-        disabled={props.busy || (props.step === null && why !== null)}
+        disabled={
+          props.busy ||
+          (props.step === null && why !== null) ||
+          (props.step === 'declare' && !declared)
+        }
       >
         {props.busy ? (props.busyText ?? 'Working…') : action}
       </button>
@@ -367,6 +389,9 @@ export function Ticket(props: {
 
 function stepNote(step: Exclude<Step, null>): string {
   if (step === 'connect') return 'You sign. You never send a transaction and never pay gas.'
+  if (step === 'declare') {
+    return 'Asked once, before your first position. Your session key signs it, and the desk keeps it with your wallet address and the time.'
+  }
   if (step === 'session') {
     return 'Your wallet signs for a key that lives in this tab for an hour and may place orders of up to 250,000 each.'
   }

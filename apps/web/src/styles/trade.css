@@ -554,6 +554,23 @@ button.primary:disabled {
   color: var(--ink-soft);
   font-size: var(--text-s);
 }
+/* The declaration before an account's first position: one box to tick, above the ticket's button. */
+.declaration {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  margin: var(--s3) 0;
+  color: var(--ink);
+  font-size: var(--text-m);
+  line-height: 1.4;
+}
+.declaration input {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  margin: 0.15em 0 0;
+  accent-color: var(--ink);
+}
 
 /* ------------------------------------------------------------------ narrower screens */
 @media (max-width: 1180px) {

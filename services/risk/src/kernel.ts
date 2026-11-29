@@ -33,6 +33,7 @@ import {
 } from '@desk/params'
 import { memoryStore, type Logger, type Scheduler, type Slot, type Store } from '@desk/runtime'
 import {
+  failingOf,
   FORCED_ACTION,
   hashFill,
   hashForced,
@@ -65,6 +66,7 @@ import {
   type ReductionLockKind,
   type Terms,
   type TxSender,
+  type WatchFailing,
 } from '@desk/sdk'
 import { getAddress, type Address, type Hex } from 'viem'
 import type { PrivateKeyAccount } from 'viem/accounts'
@@ -216,6 +218,11 @@ export interface KernelView {
     /** What of the block could not be read, by contract or by contract and event. */
     readonly unread: readonly string[]
   }[]
+  /**
+   * Since when every look of the kernel's watch at the chain's events has failed, and the block it stands at. Null
+   * while its last look read through: on every ordinary day.
+   */
+  readonly eventsFailing: WatchFailing | null
   /** The whole book against today's scenarios. Null if it could not be counted just now. */
   readonly budgets: {
     /** With the allowance for the cost of closing: what the kernel holds against the budgets. */
@@ -695,6 +702,7 @@ export class RiskKernel implements RiskApi {
         atMs: one.atMs,
         unread: one.unread,
       })),
+      eventsFailing: failingOf(this.#o.watch.failing),
       budgets: null,
     }
   }

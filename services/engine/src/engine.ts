@@ -43,6 +43,7 @@ import {
   type Journal,
 } from '@desk/runtime'
 import {
+  failingOf,
   FORCED_ACTION,
   hashFill,
   hashForced,
@@ -80,10 +81,12 @@ import {
   type SendRequest,
   type SentTransaction,
   type SignedQuote,
+  type WatchFailing,
 } from '@desk/sdk'
 import { zeroAddress, zeroHash, type Address, type Hex } from 'viem'
 import type { PrivateKeyAccount } from 'viem/accounts'
 import { Books } from './books.ts'
+import { Declarations, type DeclarationKept } from './declarations.ts'
 import { Depositors, type DepositorKept } from './depositors.ts'
 import { Financing } from './financing.ts'
 import { History, type ActivityRecord, type HistoryEntry } from './history.ts'
@@ -382,6 +385,11 @@ export class Engine implements ForcedExecutor {
    * not among them, and that the desk keeps nothing of, holds nothing. Kept through a restart.
    */
   readonly depositors: Depositors
+  /**
+   * The accounts whose owners declared that they are not U.S. persons and not in the United States: the open API
+   * takes the first opening of an account after its declaration. Kept through a restart.
+   */
+  readonly declarations: Declarations
   /** What the desk holds for itself, lot by lot. */
   readonly inventory = new InventoryLedger()
   readonly scores = new ClientScores()
@@ -521,6 +529,7 @@ export class Engine implements ForcedExecutor {
     this.#sessionLog = store.journal<SessionRecord>('sessions')
     for (const record of this.#sessionLog.read()) this.#takeSession(record)
     this.depositors = new Depositors(store.journal<DepositorKept>('depositors'))
+    this.declarations = new Declarations(store.journal<DeclarationKept>('declarations'))
     this.#log = new EngineLog(store.segments('engine'), store.slot('engine-state'))
     // The executions of the last days first: they are older than what the state was written down with.
     this.#log.earlierExecutions((record, commissionPx) => {
@@ -568,6 +577,14 @@ export class Engine implements ForcedExecutor {
       atMs: one.atMs,
       unread: one.unread,
     }))
+  }
+
+  /**
+   * Since when every look of the engine's watch at the chain's events has failed, and the block it stands at. Null while
+   * its last look read through. The engine looks when it needs the events, and at the least every ten minutes.
+   */
+  get eventsFailing(): WatchFailing | null {
+    return failingOf(this.#o.watch.failing)
   }
 
   /**
@@ -919,8 +936,15 @@ export class Engine implements ForcedExecutor {
   /**
    * @param source The network address the order came from through the open API, by its key: the risk kernel holds the
    * positions that the orders of one address open to that address's share. Left out for an order sent otherwise.
+   * @param barred Why the order may open nothing, as the open API found for where it came from or for its account:
+   * what it closes is filled, and the rest is refused for this. Left out for an order that may open.
    */
-  async submitOrder(order: Order, clientSig: Hex, source?: string): Promise<OrderResult> {
+  async submitOrder(
+    order: Order,
+    clientSig: Hex,
+    source?: string,
+    barred?: Rejection,
+  ): Promise<OrderResult> {
     this.#mustRun()
     const instrument = this.#validate(order)
     if (source !== undefined) this.#sourceOf.set(order, source)
@@ -957,7 +981,7 @@ export class Engine implements ForcedExecutor {
       // It may have been worked while this sending of it waited in the line.
       this.#isWorked(orderHash)
         ? Promise.resolve<OrderResult>({ ...USED, status: 'rejected' })
-        : this.#work(instrument, order, clientSig),
+        : this.#work(instrument, order, clientSig, order.reduceOnly ? undefined : barred),
     )
   }
 
@@ -1183,7 +1207,12 @@ export class Engine implements ForcedExecutor {
     })
   }
 
-  async #work(instrument: Instrument, order: Order, clientSig: Hex): Promise<OrderResult> {
+  async #work(
+    instrument: Instrument,
+    order: Order,
+    clientSig: Hex,
+    barred: Rejection | undefined,
+  ): Promise<OrderResult> {
     await this.#settled(order.trader, order.symbolId)
     // An order that waited behind another may have run out of time.
     if (order.expiry * 1_000n < BigInt(this.#o.scheduler.now())) {
@@ -1203,20 +1232,23 @@ export class Engine implements ForcedExecutor {
         ? abs(position.size)
         : order.size
       : 0n
-    // An engine that is still finishing what an earlier one left opens nothing.
+    // An engine that is still finishing what an earlier one left opens nothing, and nor does an order that the open
+    // API bars from opening: what such an order closes is filled, as the position stands in the chain now, and the
+    // rest is refused.
     const startingUp = this.#recovering
       ? reject('CLOSE_ONLY', 'The desk is starting up. For a moment positions can only be reduced.')
       : undefined
-    const opening = order.reduceOnly || startingUp ? 0n : order.size - closing
+    const opensNothing = barred ?? startingUp
+    const opening = order.reduceOnly || opensNothing ? 0n : order.size - closing
     const parts = [closing, opening].filter((size) => size > 0n)
     if (parts.length === 0) {
-      if (startingUp) return { ...startingUp, status: 'rejected' }
+      if (opensNothing) return { ...opensNothing, status: 'rejected' }
       throw new InvalidRequestError('a reduce-only order needs a position to reduce')
     }
 
     const fills: FillReport[] = []
     let rest: Rejection | undefined =
-      startingUp && !order.reduceOnly && closing < order.size ? startingUp : undefined
+      opensNothing && !order.reduceOnly && closing < order.size ? opensNothing : undefined
     route: for (const size of parts) {
       for (const piece of this.#route(instrument, order, size)) {
         // A piece is worked once the piece before it is in a block. The risk kernel judges what a fill does

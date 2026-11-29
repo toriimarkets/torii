@@ -21,6 +21,7 @@ import {
 } from '@desk/runtime'
 import {
   domainsOf,
+  failingOf,
   hashFill,
   LOCK,
   settlementAbi,
@@ -34,6 +35,7 @@ import {
   type PositionIndex,
   type SymbolReport,
   type TxSender,
+  type WatchFailing,
 } from '@desk/sdk'
 import { decodeFunctionData, isAddress, keccak256, toHex, type Address, type Hex } from 'viem'
 import {
@@ -212,6 +214,11 @@ export interface ReconLatest {
     readonly atMs: number
     readonly unread: readonly string[]
   }[]
+  /**
+   * Since when every look of reconciliation's watch at the chain's events has failed, and the block it stands at. Null
+   * while its last look read through: on every ordinary day.
+   */
+  readonly eventsFailing: WatchFailing | null
   /**
    * Work of reconciliation's that has failed since `sinceMs` and not yet gone through: a statement it could not build
    * or post, or a check of the books. It is tried again every minute. Null on every ordinary day.
@@ -474,6 +481,7 @@ export class Recon {
         atMs: one.atMs,
         unread: one.unread,
       })),
+      eventsFailing: failingOf(this.#o.positions.eventsFailing),
       failing: this.#failing,
     }
   }

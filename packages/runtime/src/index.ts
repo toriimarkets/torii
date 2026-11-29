@@ -1,3 +1,4 @@
+export * from './log-files.ts'
 export * from './log.ts'
 export * from './recent.ts'
 export * from './scheduler.ts'

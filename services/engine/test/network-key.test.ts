@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callerKey, networkKeyOf } from '../src/index.ts'
+import { addressBits, callerKey, networkKeyOf } from '../src/index.ts'
 
 describe('the key a network address is counted by', () => {
   it('is an IPv4 address as it is: it has one written form', () => {
@@ -43,5 +43,30 @@ describe('the key a network address is counted by', () => {
     }
     expect(callerKey('the desk itself')).toBe('the desk itself')
     expect(callerKey('2001:db8:1:2::9')).toBe('2001:db8:1:2::/64')
+  })
+})
+
+describe('a network address as a number', () => {
+  it('is the 32 bits of an IPv4 address, and of one written as IPv6', () => {
+    expect(addressBits('12.0.0.1')).toEqual({ family: 4, bits: 0x0c000001 })
+    expect(addressBits(' 255.255.255.255 ')).toEqual({ family: 4, bits: 0xffffffff })
+    expect(addressBits('::ffff:12.0.0.1')).toEqual({ family: 4, bits: 0x0c000001 })
+    expect(addressBits('::FFFF:c000:201')).toEqual({ family: 4, bits: 0xc0000201 })
+  })
+
+  it('is the first 64 bits of an IPv6 address, its /64, whatever its zone', () => {
+    expect(addressBits('2001:db8:1:2::9')).toEqual({ family: 6, prefix: 0x20010db800010002n })
+    expect(addressBits('2001:DB8:1:2:ffff:ffff:ffff:ffff%eth0')).toEqual({
+      family: 6,
+      prefix: 0x20010db800010002n,
+    })
+    expect(addressBits('::1')).toEqual({ family: 6, prefix: 0n })
+    expect(addressBits('ffff:ffff:ffff:ffff::')).toEqual({ family: 6, prefix: 0xffffffffffffffffn })
+  })
+
+  it('is none for what is no network address', () => {
+    for (const text of ['somebody', '01.2.3.4', '[::1]', '2001:db8::/64', '1::2::3', '']) {
+      expect(addressBits(text), text).toBeNull()
+    }
   })
 })

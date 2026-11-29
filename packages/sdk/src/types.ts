@@ -230,6 +230,10 @@ export type LockId = (typeof LOCK)[keyof typeof LOCK]
  *   RATE_LIMIT               too much at once
  *   ORDER_USED               the order was worked or filled already: an order is worked once
  *   RISK_KERNEL_UNAVAILABLE  the risk kernel did not answer, and nothing settles without it
+ *   UNITED_STATES            the order came from a network address in the United States, where nothing opens
+ *   DECLARATION_NEEDED       the account has not declared that its owner is not a U.S. person and not in the United States
+ *
+ * The last two refuse what an order opens, and nothing it closes: a position is reduced and closed from anywhere.
  */
 export const REJECT_REASONS = [
   'HEDGE_UNAVAILABLE',
@@ -244,8 +248,18 @@ export const REJECT_REASONS = [
   'ORDER_USED',
   'RISK_KERNEL_UNAVAILABLE',
   'POSITIONS_FULL',
+  'UNITED_STATES',
+  'DECLARATION_NEEDED',
 ] as const
 export type RejectReason = (typeof REJECT_REASONS)[number]
+
+/** What an order is told that would open a position, sent from a network address in the United States. */
+export const NOT_IN_THE_UNITED_STATES =
+  'Opening positions is not available in the United States. You can still view prices, and close positions or withdraw.'
+
+/** What an order is told that would open a position of an account that has not declared. */
+export const DECLARE_FIRST =
+  'Confirm first that you are not a U.S. person and that you are not in the United States. An account opens its first position once it has declared this.'
 
 /**
  * What an order is told that would open a position in a symbol where its account holds none while as many

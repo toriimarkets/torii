@@ -15,6 +15,15 @@
   text-align: center;
 }
 
+/* What a visitor from the United States is told: in ink, on the page's paper, under a strong rule. */
+.notice-here {
+  background: var(--paper);
+  border-bottom-color: var(--rule-strong);
+  color: var(--ink);
+  font-size: var(--text-s);
+  font-weight: 600;
+}
+
 .masthead {
   display: grid;
   grid-template-columns: auto 1fr auto auto;

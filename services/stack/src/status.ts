@@ -461,6 +461,33 @@ export function eventsPassedAlarm(
 }
 
 /** What the operator is told of reconciliation's work that keeps failing: it is tried again every minute. */
+/**
+ * How long every look of a service's watch at the chain's events may fail before the status says so: five minutes.
+ * That is more than the risk kernel's three looks half a minute apart, after which a stretch that keeps failing is read
+ * by pieces, and the look that reads it, with a minute of waiting on a node that limits requests and the client's ten
+ * seconds for each request that gets no answer.
+ */
+export const EVENTS_FAILING_ALARM_MS = 5 * 60_000
+/**
+ * And in how many looks in a row at the least: the engine's watch looks when the engine needs the events, and at the
+ * least every ten minutes, so that one look of it that failed is not an alarm by itself.
+ */
+export const EVENTS_FAILING_ALARM_LOOKS = 3
+
+/**
+ * What the status says of a service whose watch at the chain's events has failed in every look for five minutes, three
+ * looks or more: it stands at one block, and hears of nothing that others do on the chain. Null before both.
+ */
+export function eventsFailingAlarm(
+  who: string,
+  failing: { readonly sinceMs: number; readonly looks: number; readonly block: number },
+  nowMs: number,
+): string | null {
+  if (nowMs - failing.sinceMs < EVENTS_FAILING_ALARM_MS) return null
+  if (failing.looks < EVENTS_FAILING_ALARM_LOOKS) return null
+  return `Every look of ${who} at the chain's events has failed for ${minutes(nowMs - failing.sinceMs)}, ${String(failing.looks)} in a row: it stands at block ${String(failing.block)} and hears of nothing done on the chain since. Look at the node of the events.`
+}
+
 export function reconFailingAlarm(
   failing: { readonly what: 'statement' | 'check'; readonly sinceMs: number },
   nowMs: number,
@@ -696,6 +723,15 @@ export async function statusOf(sources: StatusSources): Promise<DeskStatus> {
         })),
       ),
     )
+  }
+  // A watch whose every look has failed for five minutes: its place stands, and nothing it should hear of is heard.
+  for (const [who, failing] of [
+    ['the risk kernel', sources.kernel?.eventsFailing],
+    ['the engine', sources.engine.eventsFailing],
+    ['reconciliation', sources.recon?.eventsFailing],
+  ] as const) {
+    const said = failing ? eventsFailingAlarm(who, failing, timeMs) : null
+    if (said !== null) alarms.push(said)
   }
   for (const one of sources.recon?.breaks ?? []) {
     const name = INSTRUMENTS.find((instrument) => instrument.id === one.symbolId)?.name

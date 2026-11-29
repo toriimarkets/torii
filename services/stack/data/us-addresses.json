@@ -1,0 +1,32 @@
+{
+  "source": {
+    "name": "IP to Country Lite",
+    "by": "DB-IP",
+    "page": "https://db-ip.com/db/download/ip-to-country-lite",
+    "file": "dbip-country-lite-2026-11.csv.gz",
+    "release": "2026-11",
+    "sha256": "e5c8459d638a272ece7f4d7cfa49dce18d91b4f403f6940ba9249bf0db3781fd",
+    "csvSha1": "e2061015c43ec91c94a12191a6a613279eb94c0c",
+    "csvBytes": 32485911,
+    "rows": 732796,
+    "licence": "CC BY 4.0",
+    "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "IP Geolocation by DB-IP"
+  },
+  "changes": "Reduced to whether an address is in the United States, not listed, or elsewhere. IPv6 by /64: a /64 that holds an address of the United States counts as one of the United States, and only a /64 that is wholly not listed counts as not listed.",
+  "table": {
+    "file": "us-addresses.bin",
+    "bytes": 1151952,
+    "sha256": "134e6bb22842a5cf5557e77a94ff5875e33269edb4ba5d07d0303bf8ee49d677",
+    "runs": {
+      "ipv4": {
+        "unitedStates": 64257,
+        "notListed": 14
+      },
+      "ipv6": {
+        "unitedStates": 39856,
+        "notListed": 4
+      }
+    }
+  }
+}

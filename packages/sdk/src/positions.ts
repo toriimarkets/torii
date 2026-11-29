@@ -140,6 +140,14 @@ export class PositionIndex {
     return this.#watch.passed
   }
 
+  /**
+   * Since when every look of the watch has failed, in how many looks, and the block it stands at. Null while its last
+   * look read through.
+   */
+  get eventsFailing(): ChainWatch['failing'] {
+    return this.#watch.failing
+  }
+
   /** How many positions the index knows of: as many as it has written down. */
   get known(): number {
     return this.#known.size

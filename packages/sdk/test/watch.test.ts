@@ -71,12 +71,16 @@ function ofTheVault(block: bigint, eventName: 'Deposited' | 'Withdrawn', logInde
   } as unknown as Log
 }
 
-/** A request for logs as the node got it: the stretch, and the one contract and the one event it was for, if it was. */
+/**
+ * A request for logs as the node got it: the stretch, the one contract and the one event it was for, if it was, and
+ * whether it asked up to the latest block.
+ */
 interface Asked {
   readonly from: bigint
   readonly to: bigint
   readonly address?: string
   readonly topic?: Hex
+  readonly latest?: true
 }
 
 /**
@@ -126,6 +130,7 @@ function nodeOf(
         to,
         ...(one === undefined ? {} : { address: one }),
         ...(topic === undefined ? {} : { topic }),
+        ...(toBlock === 'latest' ? { latest: true as const } : {}),
       }
       const refusal = refuses(request)
       const served = refusal === false
@@ -156,8 +161,57 @@ const covers = (one: Asked, block: bigint, address: string, topic: Hex): boolean
   (one.address === undefined || one.address === address) &&
   (one.topic === undefined || one.topic === topic)
 
-function watchOn(client: PublicClient, fromBlock: bigint, cursor?: Slot<WatchCursor>) {
-  const scheduler = new VirtualScheduler(1_000_000)
+/**
+ * What `work` gives, `ms` of the scheduler's time after it was asked for. The scheduler tracks a request by one function
+ * for both of its ends and moves no time while one is on its way: it is shown the answer at once, and whoever awaits the
+ * request gets it once the time has come.
+ */
+function later<T>(scheduler: VirtualScheduler, ms: number, work: Promise<T>): Promise<T> {
+  work.catch(() => undefined)
+  const waited = work.then(
+    async (value) => {
+      await scheduler.sleep(ms)
+      return value
+    },
+    async (error: unknown) => {
+      await scheduler.sleep(ms)
+      throw error
+    },
+  )
+  waited.catch(() => undefined)
+  const answer = {
+    then: (onDone: unknown, onFailed: unknown) =>
+      (onDone === onFailed ? work : waited).then(onDone as never, onFailed as never),
+    catch: (onFailed: unknown) => waited.catch(onFailed as never),
+    finally: (onEnd: unknown) => waited.finally(onEnd as never),
+  }
+  return answer as unknown as Promise<T>
+}
+
+/** `node`'s client, with the answers to the requests `takes` names coming that many ms of `scheduler`'s time late. */
+function slowed(
+  node: ReturnType<typeof nodeOf>,
+  scheduler: VirtualScheduler,
+  takes: (asked: ReturnType<typeof nodeOf>['asked'][number]) => number,
+): PublicClient {
+  const { client } = node
+  return {
+    ...client,
+    getLogs: (args: Parameters<PublicClient['getLogs']>[0]) => {
+      const answer = client.getLogs(args)
+      const asked = node.asked.at(-1)
+      const ms = asked ? takes(asked) : 0
+      return ms > 0 ? later(scheduler, ms, answer) : answer
+    },
+  } as unknown as PublicClient
+}
+
+function watchOn(
+  client: PublicClient,
+  fromBlock: bigint,
+  cursor?: Slot<WatchCursor>,
+  scheduler = new VirtualScheduler(1_000_000),
+) {
   const { logger, lines } = memoryLogger()
   const watch = new ChainWatch({
     client,
@@ -469,9 +523,9 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
     expect(node.asked.filter((one) => !one.served).length).toBeGreaterThan(3)
   })
 
-  it('ends a look at a request that fails other than for its size, and the next look reads on', async () => {
-    // The node refuses whatever holds block 1,234, and once fails the request that asks it, before anything is gone
-    // past, for a block it served.
+  it('asks again for the block it was served, before anything is gone past, when the node fails it in other words', async () => {
+    // The node refuses whatever holds block 1,234, and once fails the request for a block it served, which says
+    // whether it serves logs at all: in words of neither size nor load, answered at once.
     let failed = 0
     const node = nodeOf(1_400n, (one) => {
       if (one.from <= 1_234n && one.to >= 1_234n) return true
@@ -482,7 +536,49 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
       return false
     })
     const { watch, scheduler } = watchOn(node.client, 1_000n)
-    // The first look reads up to the stretch that holds the block and ends there: nothing of that stretch is gone past.
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(failed).toBe(1)
+    expect(watch.passed.map((one) => one.block)).toEqual([1_234n])
+    expect(watch.nextBlock).toBe(1_401n)
+  })
+
+  it('asks again for the stretch whole when the node sheds it in other words, and reads on in the same look', async () => {
+    let shed = 0
+    const node = nodeOf(1_399n, (one) => {
+      if (shed === 0 && one.from === 1_200n && one.to === 1_399n && one.address === undefined) {
+        shed += 1
+        return Object.assign(new Error('HTTP request failed. Status: 503. Service Unavailable'), {
+          status: 503,
+        })
+      }
+      return false
+    })
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(shed).toBe(1)
+    expect(watch.nextBlock).toBe(1_400n)
+    expect(watch.passed).toEqual([])
+  })
+
+  it('ends a look when the block it was served gets no answer in its time, and the next look reads on', async () => {
+    let failed = 0
+    const node = nodeOf(1_400n, (one) => {
+      if (one.from <= 1_234n && one.to >= 1_234n) return true
+      if (failed === 0 && one.from === 1_199n && one.to === 1_199n && one.address === undefined) {
+        failed += 1
+        return Object.assign(new Error('The request took too long to respond.'), {
+          name: 'TimeoutError',
+        })
+      }
+      return false
+    })
+    // The client gives up on it after ten seconds.
+    const scheduler = new VirtualScheduler(1_000_000)
+    const client = slowed(node, scheduler, (one) =>
+      one.served || one.from !== 1_199n ? 0 : 10_000,
+    )
+    const { watch } = watchOn(client, 1_000n, undefined, scheduler)
+    // A failure that took ten seconds is not asked again: the first look ends, with nothing gone past.
     expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
     expect(failed).toBe(1)
     expect(watch.passed).toEqual([])
@@ -491,6 +587,400 @@ describe('a stretch of blocks whose logs the node does not serve', () => {
     expect(await lookOnce(watch, scheduler)).toBeUndefined()
     expect(watch.passed.map((one) => one.block)).toEqual([1_234n])
     expect(watch.nextBlock).toBe(1_401n)
+  })
+
+  it('reads by pieces, in the third look in a row, a stretch the node refuses in words it does not know, and goes past only the heavy kind', async () => {
+    // The node never finishes an answer that would hold the vault's deposits of block 1,234: an error in words of neither
+    // size nor load, as a client's time-out.
+    const timeout = (): Error =>
+      Object.assign(new Error('The request took too long to respond.'), { name: 'TimeoutError' })
+    const node = nodeOf(
+      1_399n,
+      (one) => (covers(one, 1_234n, VAULT, DEPOSITED) ? timeout() : false),
+      [ofTheVault(1_234n, 'Deposited', 0), closeRequested(1_300n, 3n)],
+    )
+    const { watch, scheduler, lines } = watchOn(node.client, 1_000n)
+    const handed: bigint[] = []
+    watch.on((events) => {
+      for (const event of events) handed.push(event.blockNumber)
+    })
+    // Two looks end at the stretch that holds the block, and nothing is read narrower for them.
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+      expect(watch.nextBlock).toBe(1_200n)
+      expect(watch.passed).toEqual([])
+    }
+    expect(node.asked.filter((one) => one.address !== undefined)).toEqual([])
+    // The third reads it by pieces: everything the node serves is handed out, and only the vault's deposits of block
+    // 1,234 are gone past.
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.nextBlock).toBe(1_400n)
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(handed).toEqual([1_300n])
+    expect(
+      lines.filter(
+        (line) =>
+          line.event ===
+          'a stretch that failed in looks in a row, while the node served the block before it, is read by pieces',
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('asks again for a piece that fails in words it does not know, one request at a time, and reads on in the same look', async () => {
+    // The node refuses the stretch that holds block 1,234 for its size, and sheds the first request for the vault's
+    // deposits of that block as a gateway does: no words of size or of load.
+    let shed = 0
+    const node = nodeOf(
+      1_399n,
+      (one) => {
+        if (one.from <= 1_234n && one.to >= 1_234n && one.address === undefined) return true
+        if (shed === 0 && one.address === VAULT && one.from === 1_234n && one.to === 1_234n) {
+          shed += 1
+          return Object.assign(new Error('HTTP request failed. Status: 503. Service Unavailable'), {
+            status: 503,
+          })
+        }
+        return covers(one, 1_234n, VAULT, DEPOSITED) && one.from !== one.to
+      },
+      [ofTheVault(1_234n, 'Deposited', 0)],
+    )
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(shed).toBe(1)
+    expect(watch.nextBlock).toBe(1_400n)
+    expect(watch.passed).toEqual([])
+    // From the refusal on, one request at a time.
+    const after = node.asked.findIndex(
+      (one) => !one.served && one.address === VAULT && one.from === one.to,
+    )
+    expect(node.asked.slice(after + 1).every((one) => one.onTheirWay === 0)).toBe(true)
+  })
+
+  it('counts a piece that keeps failing in words it does not know as a look its stretch failed, and reads it by pieces in the third', async () => {
+    // A stretch of several blocks with the vault's deposits of block 1,234 is refused for its size, in words the watch
+    // knows, and the block alone with the client's time-out, after ten seconds.
+    const timeout = (): Error =>
+      Object.assign(new Error('The request took too long to respond.'), { name: 'TimeoutError' })
+    const node = nodeOf(
+      1_399n,
+      (one) =>
+        covers(one, 1_234n, VAULT, DEPOSITED) ? (one.from === one.to ? timeout() : true) : false,
+      [ofTheVault(1_234n, 'Deposited', 0), closeRequested(1_300n, 3n)],
+    )
+    const isAlone = (one: Asked): boolean =>
+      one.address === VAULT && one.from === 1_234n && one.to === 1_234n
+    const scheduler = new VirtualScheduler(1_000_000)
+    const client = slowed(node, scheduler, (one) => (isAlone(one) ? 10_000 : 0))
+    const { watch } = watchOn(client, 1_000n, undefined, scheduler)
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+      expect(watch.nextBlock).toBe(1_200n)
+      expect(watch.passed).toEqual([])
+    }
+    // Each look asked the block alone once: a failure that took ten seconds is not asked again.
+    const alone = (): number => node.asked.filter((one) => isAlone(one) && !one.served).length
+    expect(alone()).toBe(2)
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    // The third asked it once and, as it is a single block, once more before it went past it; and took the failure for
+    // a refusal: the node answered for the block it served before.
+    expect(alone()).toBe(4)
+    expect(watch.nextBlock).toBe(1_400n)
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+  })
+
+  it('asks a single block that got no answer once more before it goes past it, and reads it if the node answers then', async () => {
+    // As above, but the node answers for the block alone the fourth time it is asked: it had left three unanswered.
+    const timeout = (): Error =>
+      Object.assign(new Error('The request took too long to respond.'), { name: 'TimeoutError' })
+    const isAlone = (one: Asked): boolean =>
+      one.address === VAULT && one.from === 1_234n && one.to === 1_234n
+    let asked = 0
+    const node = nodeOf(
+      1_399n,
+      (one) => {
+        if (!covers(one, 1_234n, VAULT, DEPOSITED)) return false
+        if (!isAlone(one)) return true
+        asked += 1
+        return asked <= 3 ? timeout() : false
+      },
+      [ofTheVault(1_234n, 'Deposited', 0)],
+    )
+    const scheduler = new VirtualScheduler(1_000_000)
+    const client = slowed(node, scheduler, (one) => (isAlone(one) && !one.served ? 10_000 : 0))
+    const { watch } = watchOn(client, 1_000n, undefined, scheduler)
+    const handed: string[] = []
+    watch.on((events) => {
+      for (const event of events) handed.push(`${String(event.blockNumber)} ${event.eventName}`)
+    })
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+    }
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(asked).toBe(4)
+    expect(watch.passed).toEqual([])
+    expect(handed).toEqual(['1234 Deposited'])
+    expect(watch.nextBlock).toBe(1_400n)
+  })
+
+  it('asks a stretch the node refused after a second or more once a look, and in the third each piece once', async () => {
+    // The node refuses whatever holds the vault's deposits of block 1,234, after two seconds, in words it has of its own.
+    const node = nodeOf(1_399n, (one) =>
+      covers(one, 1_234n, VAULT, DEPOSITED) ? new Error('query aborted') : false,
+    )
+    const scheduler = new VirtualScheduler(1_000_000)
+    const client = slowed(node, scheduler, (one) => (one.served ? 0 : 2_000))
+    const { watch } = watchOn(client, 1_000n, undefined, scheduler)
+    const heavy = (): Asked[] => node.asked.filter((one) => !one.served)
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+      expect(heavy()).toHaveLength(look)
+    }
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    // The stretch, the vault, its deposits, a part of 25 blocks, one of three and the block: once each. A refusal the
+    // node took its time to state is its answer.
+    const third = heavy().slice(2)
+    expect(third.map((one) => `${String(one.from)}-${String(one.to)}`)).toEqual([
+      '1200-1399',
+      '1200-1399',
+      '1200-1399',
+      '1225-1249',
+      '1232-1234',
+      '1234-1234',
+    ])
+    expect(third.map((one) => one.topic === DEPOSITED)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+    ])
+  })
+
+  it('asks again for a piece the node fails in other words every time, and in the third look takes it for a refusal while the node answers', async () => {
+    const unavailable = (): Error =>
+      Object.assign(new Error('HTTP request failed. Status: 503. Service Unavailable'), {
+        status: 503,
+      })
+    // A stretch that holds the vault's deposits of block 1,234 is refused for its size, and the block alone with 503.
+    const node = nodeOf(
+      1_399n,
+      (one) =>
+        covers(one, 1_234n, VAULT, DEPOSITED)
+          ? one.from === one.to
+            ? unavailable()
+            : true
+          : false,
+      [ofTheVault(1_234n, 'Deposited', 0)],
+    )
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    const alone = (): number =>
+      node.asked.filter(
+        (one) => one.address === VAULT && one.from === 1_234n && one.to === 1_234n && !one.served,
+      ).length
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+      expect(watch.passed).toEqual([])
+    }
+    // Once, and five times again, in each look.
+    expect(alone()).toBe(12)
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    // The third asked it once and once more at once, and the node answered for the block it served before.
+    expect(alone()).toBe(14)
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(watch.nextBlock).toBe(1_400n)
+  })
+
+  it('waits out HTTP 429 when the third look asks a piece once more, and goes past only the heavy kind', async () => {
+    const unavailable = (): Error =>
+      Object.assign(new Error('HTTP request failed. Status: 503. Service Unavailable'), {
+        status: 503,
+      })
+    let alone = 0
+    const node = nodeOf(
+      1_399n,
+      (one) => {
+        if (!covers(one, 1_234n, VAULT, DEPOSITED)) return false
+        if (one.from !== one.to) return true
+        alone += 1
+        // The third look asks the block once more at once, and the node sheds that for its load.
+        return alone === 14
+          ? Object.assign(new Error('Too Many Requests'), { status: 429 })
+          : unavailable()
+      },
+      [ofTheVault(1_234n, 'Deposited', 0)],
+    )
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+    }
+    expect(alone).toBe(12)
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    // Asked once, once more, and again after the node's load: then taken for a refusal.
+    expect(alone).toBe(15)
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(watch.nextBlock).toBe(1_400n)
+  })
+
+  it('takes words a request failed in and got past when asked again for the node limit, and waits them out in the third look', async () => {
+    // The node answers four requests a second and sheds the rest with HTTP 503. Whatever holds the vault's deposits of
+    // block 1,234 it refuses for its size, and the block alone with HTTP 500.
+    const scheduler = new VirtualScheduler(1_000_000)
+    const bucket = { room: 4, atMs: scheduler.now() }
+    const limited = (): boolean => {
+      const now = scheduler.now()
+      bucket.room = Math.min(4, bucket.room + ((now - bucket.atMs) / 1_000) * 4)
+      bucket.atMs = now
+      if (bucket.room < 1) return true
+      bucket.room -= 1
+      return false
+    }
+    const http = (status: number, words: string): Error =>
+      Object.assign(new Error(`HTTP request failed. Status: ${String(status)}. ${words}`), {
+        status,
+      })
+    const node = nodeOf(
+      1_399n,
+      (one) => {
+        if (limited()) return http(503, 'Service Unavailable')
+        if (!covers(one, 1_234n, VAULT, DEPOSITED)) return false
+        return one.from === one.to ? http(500, 'Internal Server Error') : true
+      },
+      [ofTheVault(1_234n, 'Deposited', 0), closeRequested(1_300n, 3n)],
+    )
+    const { watch, lines } = watchOn(node.client, 1_000n, undefined, scheduler)
+    const inLooks: number[] = []
+    for (let look = 0; look < 6 && watch.nextBlock <= 1_399n; look += 1) {
+      const before = node.asked.length
+      await lookOnce(watch, scheduler)
+      inLooks.push(node.asked.length - before)
+    }
+    // Read in the third look, with nothing gone past but the heavy kind, and no look asked more than a few dozen times.
+    expect(watch.nextBlock).toBe(1_400n)
+    expect(inLooks).toHaveLength(3)
+    expect(Math.max(...inLooks)).toBeLessThan(120)
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(
+      lines
+        .filter((line) => line.event.startsWith('the node failed a request in words of its own'))
+        .map((line) => line.fields.words),
+    ).toEqual(['HTTP 503'])
+  })
+
+  it('in the third look takes nothing for a refusal while the node fails the block it served before, and goes past nothing', async () => {
+    const unavailable = (): Error =>
+      Object.assign(new Error('HTTP request failed. Status: 503. Service Unavailable'), {
+        status: 503,
+      })
+    // As a node that sheds load in such words: the block it served, 1,199, asked after the first time in a look.
+    const shedding = { on: false, asked: 0 }
+    const node = nodeOf(
+      1_399n,
+      (one) => {
+        if (one.address === undefined && one.from === 1_199n && one.to === 1_199n) {
+          shedding.asked += 1
+          return shedding.on && shedding.asked > 1 ? unavailable() : false
+        }
+        return covers(one, 1_234n, VAULT, DEPOSITED)
+          ? one.from === one.to
+            ? unavailable()
+            : true
+          : false
+      },
+      [ofTheVault(1_234n, 'Deposited', 0)],
+    )
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    for (const look of [1, 2]) {
+      expect(await lookOnce(watch, scheduler), `look ${String(look)}`).toBeInstanceOf(Error)
+    }
+    // The third look: the block it served is answered once, when the look asks whether the node serves logs at all,
+    // and shed when it is asked before the failure of the block alone is taken for a refusal.
+    shedding.on = true
+    shedding.asked = 0
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(shedding.asked).toBeGreaterThan(1)
+    expect(watch.passed).toEqual([])
+    expect(watch.nextBlock).toBe(1_200n)
+    // The node is well again: the next look takes the failure for a refusal, and goes past that kind of that block only.
+    shedding.on = false
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.passed.map((one) => [one.block, one.unread])).toEqual([
+      [1_234n, ['vault Deposited']],
+    ])
+    expect(watch.nextBlock).toBe(1_400n)
+  })
+
+  it('asks for a stretch the exact way at once in a look after one that failed at it, not up to the latest block', async () => {
+    let latest = 1_199n
+    const node = nodeOf(
+      () => latest,
+      (one) => (covers(one, 1_234n, VAULT, DEPOSITED) ? new Error('query aborted') : false),
+    )
+    const scheduler = new VirtualScheduler(1_000_000)
+    const { logger } = memoryLogger()
+    // As the services' watches are, with no stretch too long for one request.
+    const watch = new ChainWatch({
+      client: node.client,
+      deployment,
+      scheduler,
+      logger,
+      maxRangeBlocks: 1_000_000n,
+      fromBlock: 1_000n,
+    })
+    const upToTheLatest = (): number => node.asked.filter((one) => one.latest).length
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(upToTheLatest()).toBe(0)
+    latest = 1_300n
+    // The look after the one that read through asks up to the latest block, and then the exact way.
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(upToTheLatest()).toBe(1)
+    // The next asks for the stretch it failed at the exact way at once.
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(upToTheLatest()).toBe(1)
+    expect(watch.nextBlock).toBe(1_200n)
+  })
+
+  it('waits for a node that serves no logs at all, however many looks fail in words it does not know, and narrows nothing', async () => {
+    const node = nodeOf(1_399n, () => new Error('the node did not answer'))
+    const { watch, scheduler } = watchOn(node.client, 1_000n)
+    for (let look = 0; look < 6; look += 1) {
+      expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    }
+    expect(watch.nextBlock).toBe(1_000n)
+    expect(watch.passed).toEqual([])
+    expect(node.asked.filter((one) => one.address !== undefined)).toEqual([])
+  })
+
+  it('says since when every look has failed, and at which block it stands, until a look reads through', async () => {
+    const node = { down: true }
+    const { client } = nodeOf(1_399n, () =>
+      node.down ? new Error('the node did not answer') : false,
+    )
+    const { watch, scheduler } = watchOn(client, 1_000n)
+    expect(watch.failing).toBeNull()
+    const since = scheduler.now()
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(watch.failing).toEqual({ sinceMs: since, looks: 1, block: 1_000n })
+    // A later look that fails too leaves it at the first, and counts one more.
+    expect(await lookOnce(watch, scheduler)).toBeInstanceOf(Error)
+    expect(watch.failing).toEqual({ sinceMs: since, looks: 2, block: 1_000n })
+    node.down = false
+    expect(await lookOnce(watch, scheduler)).toBeUndefined()
+    expect(watch.failing).toBeNull()
+    expect(watch.nextBlock).toBe(1_400n)
   })
 
   it('says the blocks it goes past at most once every half minute, the latest of them each time, and leaves none unsaid', async () => {

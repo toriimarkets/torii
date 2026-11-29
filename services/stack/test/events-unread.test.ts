@@ -88,6 +88,27 @@ describe("the chain's events, unread", () => {
     const again = await buy()
     expect(again.status, again.status === 'rejected' ? again.detail : '').toBe('filled')
   })
+
+  it("says so once every look of the kernel's watch has failed for five minutes, and no more once one reads through", async () => {
+    const stuck = async () =>
+      (await deskStatus(world.stack)).alarms.find((one) =>
+        one.startsWith("Every look of the risk kernel at the chain's events has failed"),
+      )
+    expect(await stuck()).toBeUndefined()
+    deaf.now = true
+    // Four minutes of looks half a minute apart, every one of them failed: not yet.
+    await world.chain.scheduler.advanceBy(240_000)
+    expect(await stuck()).toBeUndefined()
+    await world.chain.scheduler.advanceBy(120_000)
+    expect(await stuck()).toMatch(
+      /^Every look of the risk kernel at the chain's events has failed for [5-6] min, \d+ in a row: it stands at block \d+ and hears of nothing done on the chain since\. Look at the node of the events\.$/,
+    )
+    // A node that serves no logs at all: nothing was read by pieces for it, and nothing gone past.
+    expect((await world.stack.kernel.view()).eventsPassed).toEqual([])
+    deaf.now = false
+    await world.chain.scheduler.advanceBy(35_000)
+    expect(await stuck()).toBeUndefined()
+  })
 })
 
 /**

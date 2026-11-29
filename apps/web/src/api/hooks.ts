@@ -7,6 +7,19 @@ export function useConfig() {
   return useQuery({ queryKey: ['config'], queryFn: () => desk.config(), staleTime: Infinity })
 }
 
+/**
+ * Whether the desk takes an opening from where this visitor's requests come from: not from the United States.
+ * Asked when the site opens, and again every ten minutes. The desk asks nobody for it.
+ */
+export function useHere() {
+  return useQuery({
+    queryKey: ['here'],
+    queryFn: () => desk.here(),
+    staleTime: 600_000,
+    refetchInterval: 600_000,
+  })
+}
+
 /** Every symbol with its state, its band and its prices. Asked again every second and a half. */
 export function useSymbols() {
   return useQuery({

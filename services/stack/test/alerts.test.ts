@@ -2,7 +2,13 @@ import { INSTRUMENTS } from '@desk/params'
 import { memoryLogger, memoryStore, VirtualScheduler, type Store } from '@desk/runtime'
 import { describe, expect, it } from 'vitest'
 import { AlertWatch, inMessages, keyOf, type AlertsKept } from '../src/alerts.ts'
-import { leftOutAlarm, nodeAlarm, remindAfterMs, strangersAlarm } from '../src/status.ts'
+import {
+  eventsFailingAlarm,
+  leftOutAlarm,
+  nodeAlarm,
+  remindAfterMs,
+  strangersAlarm,
+} from '../src/status.ts'
 
 function world(remindEveryMs?: (alarm: string) => number) {
   const scheduler = new VirtualScheduler(1_000_000)
@@ -69,6 +75,44 @@ describe('telling a person when something needs one', () => {
     }
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('opens in 37 min')
+  })
+
+  it('tells once of a watch whose looks have failed for five minutes, however its minutes go on, and once when it reads again', async () => {
+    const { scheduler, sent, state, watch } = world()
+    watch.start()
+    const sinceMs = scheduler.now()
+    const alarmAt = (minutes: number): string =>
+      eventsFailingAlarm(
+        'the risk kernel',
+        { sinceMs, looks: 2 * minutes, block: 64_777_574 },
+        sinceMs + minutes * 60_000,
+      ) ?? ''
+    for (const minutes of [5, 6, 7, 8]) {
+      state.alarms = [alarmAt(minutes)]
+      await scheduler.advanceBy(60_000)
+    }
+    expect(sent).toEqual([
+      `Desk\nNEW: Every look of the risk kernel at the chain's events has failed for 5 min, 10 in a row: it stands at block 64777574 and hears of nothing done on the chain since. Look at the node of the events.`,
+    ])
+    state.alarms = []
+    await scheduler.advanceBy(31_000)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toMatch(
+      /^Desk\nOVER: Every look of the risk kernel at the chain's events has failed for \d+ min/,
+    )
+  })
+
+  it('takes a watch for failing after five minutes and three looks in a row, and not before both', () => {
+    const at = (minutes: number, looks: number): string | null =>
+      eventsFailingAlarm('the engine', { sinceMs: 0, looks, block: 1_234 }, minutes * 60_000)
+    // The engine's watch may look once in ten minutes: one look that failed is not an alarm, however long ago.
+    expect(at(10, 1)).toBeNull()
+    expect(at(4, 8)).toBeNull()
+    expect(at(5, 2)).toBeNull()
+    expect(at(5, 3)).toMatch(
+      /^Every look of the engine at the chain's events has failed for 5 min, 3 in a row/,
+    )
+    expect(at(20, 3)).toContain('it stands at block 1234')
   })
 
   it('says again what still stands after three hours, and not before', async () => {

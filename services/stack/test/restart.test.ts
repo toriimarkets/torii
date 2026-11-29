@@ -1,7 +1,7 @@
 import { localAccount } from '@desk/localchain'
 import { band, INSTRUMENTS, scenarioPrices, STOCKS, tickSize, type Px } from '@desk/params'
 import type { RelayApi } from '@desk/relayer'
-import { LOCK, NoLongerKeptError, settlementAbi, SYMBOL_STATE } from '@desk/sdk'
+import { declarationText, LOCK, NoLongerKeptError, settlementAbi, SYMBOL_STATE } from '@desk/sdk'
 import { memoryStore, type Store } from '@desk/runtime'
 import { limitLockDrill, LPS, type Volatility } from '@desk/sim'
 import { zeroHash } from 'viem'
@@ -200,6 +200,14 @@ describe('a restart loses nothing', () => {
         true,
       ])
       expect(stack.engine.depositors.has(nobody)).toBe(false)
+      // A declaration that the open API took: an engine that forgot it would refuse the account's openings again.
+      const message = declarationText(alice.address, world.chain.deployment.chainId)
+      const declaredAtMs = stack.engine.declarations.note(
+        alice.address,
+        alice.address,
+        await alice.account.signMessage({ message }),
+        world.chain.scheduler.now(),
+      )
       const before = {
         journal: stack.engine.books.journal.length,
         toyota: stack.engine.books.of(TOYOTA),
@@ -229,6 +237,8 @@ describe('a restart loses nothing', () => {
         true,
       ])
       expect(stack.engine.depositors.has(nobody)).toBe(false)
+      expect(stack.engine.declarations.at(alice.address)).toBe(declaredAtMs)
+      expect(stack.engine.declarations.at(bob.address)).toBeUndefined()
       expect(stack.engine.faucetHour.view(2)).toEqual(faucetHour)
       expect(stack.engine.faucetHour.take(limits)).toMatchObject({ ok: false, by: 'hour' })
       expect(

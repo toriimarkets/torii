@@ -29,6 +29,7 @@
     "walkthrough": "node scripts/with-env.mjs pnpm --silent --filter @desk/stack run walkthrough",
     "web:deploy": "node scripts/with-env.mjs node scripts/web-deploy.mjs",
     "rpc:count": "pnpm --filter @desk/stack run rpc:count",
+    "us-addresses": "node scripts/us-addresses.mjs",
     "rpc:check": "node scripts/with-env.mjs pnpm --silent --filter @desk/sdk run rpc:check",
     "contracts:test": "pnpm --filter @desk/contracts run test",
     "contracts:coverage": "pnpm --filter @desk/contracts run coverage && node scripts/coverage-floor/check.mjs contracts/lcov.info",

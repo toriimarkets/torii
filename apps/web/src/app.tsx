@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useConfig, useSymbols } from './api/hooks.ts'
+import { useConfig, useHere, useSymbols } from './api/hooks.ts'
 import { Guard } from './components/Guard.tsx'
 import { PAGES, Shell, type PageId } from './components/Shell.tsx'
 import { APP_NAME, SITE_TITLE } from './name.ts'
@@ -22,6 +22,7 @@ const pageOf = (hash: string): PageId => {
 export function App() {
   const config = useConfig()
   const symbols = useSymbols()
+  const here = useHere()
   const [page, setPage] = useState<PageId>(() => pageOf(window.location.hash))
   // The symbol on the Trade page. It is kept here so that another page can send the visitor there with one chosen.
   const [chosen, setChosen] = useState(3)
@@ -55,6 +56,7 @@ export function App() {
       onPage={setPage}
       clock={symbols.data}
       localChain={localChain}
+      notHere={here.data?.opens === false}
     >
       {!config.data || !symbols.data ? (
         <p className="empty" role="status">

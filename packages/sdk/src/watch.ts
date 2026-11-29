@@ -27,6 +27,44 @@ const SIZE =
   /too large|size limit|response size|max(?:imum)? results|more than \d+ results|too many results|results? exceed/i
 /** A refusal for the node's load: asked again a little later, and never read narrower for. */
 const LOAD = /too many requests|rate.?limit|request limit|limit reached/i
+/**
+ * In how many looks a stretch may fail other than for its size or for the node's load before it is read by pieces all
+ * the same, in the last of them and only while the node serves the block before it: a node may refuse a heavy answer
+ * in words the watch does not know, or never finish it. The risk kernel looks every half a minute, and opens nothing
+ * once three of its looks in a row have read nothing.
+ */
+const FAILED_LOOKS_BEFORE_PIECES = 3
+/**
+ * How many times a request that fails in words of neither size nor load is asked again in a look, as one refused for load
+ * is: one request at a time, after half a second, one, two, four and eight. A node may shed load by a status or in words
+ * the watch does not know, and the watch takes it to answer at once when it does. So a failure that took `SLOW_MS` or
+ * more is not asked again: a node that takes as long to shed a request is not waited for. The latest block, the stretch whole and its pieces are asked again so in the looks before the third in which the
+ * stretch fails, and the request that asks whether the node serves logs at all in every look. A stretch or a piece that
+ * still fails ends the look, and counts as a look in which the stretch failed. Words in which the node has stated its
+ * limit (`#limitWords`) are asked again as often, in every look and for every request.
+ */
+const OTHER_FAILURES_ASKED_AGAIN = 5
+/**
+ * How long a failure may have taken to be one the node shed at once: the services' client tries an answer of an HTTP
+ * status twice, 150 ms apart, so such a failure takes that and two round trips. A node that took longer to say no is
+ * taken to have worked on the request, or never to have answered it.
+ */
+const SLOW_MS = 1_000
+/** Words of time, the client's or the node's for its own time: never taken for the words in which a node states its limit. */
+const OF_TIME = /took too long|timed? ?out|timeout|deadline/i
+
+/**
+ * Whether a request is asked again for a failure in words of neither size nor load that came at once: no, yes, or only
+ * for one in words a node may state its limit in, not of time.
+ */
+type AskAgain = boolean | 'for its limit'
+
+/** What a request for a piece is told once a request of its look has failed: the look has ended. */
+class LookEndedError extends Error {
+  constructor() {
+    super('the look ended: a request of it had failed')
+  }
+}
 
 /** An error and what caused it, the error first. */
 function chainOf(error: unknown): unknown[] {
@@ -65,6 +103,54 @@ function refusedForLoad(error: unknown): boolean {
     )
   })
 }
+
+/**
+ * Whether nobody answered a request in its time: the client gave up on it, or a gateway did (HTTP 504 or 408). A node
+ * that says it ran out of its own time answered.
+ */
+function gotNoAnswer(error: unknown): boolean {
+  return chainOf(error).some((one) => {
+    const { name, status } = (typeof one === 'object' && one !== null ? one : {}) as Record<
+      string,
+      unknown
+    >
+    return name === 'TimeoutError' || status === 504 || status === 408
+  })
+}
+
+/** Whether a failure got no answer in its time, or speaks of time: it is not one in which a node states its limit. */
+const ofTime = (error: unknown): boolean =>
+  gotNoAnswer(error) || chainOf(error).some((one) => OF_TIME.test(textOf(one)))
+
+/** What one error of a chain says: its details, or its short message, or the first line of its message. */
+function saysOf(one: unknown): string {
+  if (typeof one !== 'object' || one === null) return String(one)
+  const { details, shortMessage, message } = one as Record<string, unknown>
+  for (const part of [details, shortMessage, message]) {
+    if (typeof part === 'string' && part.length > 0) return part.split('\n')[0] ?? part
+  }
+  return ''
+}
+
+/**
+ * The words of a failure, to know it again: the status of an HTTP answer that has one, or a node's error code with its
+ * words, or the words alone, in small letters and without figures.
+ */
+function wordsOf(error: unknown): string {
+  const plain = (text: string): string =>
+    text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const chain = chainOf(error)
+  for (const one of chain) {
+    const { status, code } = (typeof one === 'object' && one !== null ? one : {}) as Record<
+      string,
+      unknown
+    >
+    if (typeof status === 'number') return `HTTP ${String(status)}`
+    if (typeof code === 'number') return `code ${String(code)}: ${plain(saysOf(one))}`
+  }
+  return plain(saysOf(chain[0]))
+}
+
 /** Each contract of the desk, with its events: a stretch that cannot be read whole is read a contract, or an event, at a time. */
 const PIECES = (
   [
@@ -162,6 +248,22 @@ export interface PassedBlock {
   readonly unread: readonly string[]
 }
 
+/** Since when every look of a watch has failed, in how many looks, and the block it stands at. */
+export interface WatchFailing {
+  readonly sinceMs: number
+  readonly looks: number
+  readonly block: number
+}
+
+/** A watch's `failing` as a service shows it to others: the block as a number. Null while its last look read through. */
+export function failingOf(
+  failing: { readonly sinceMs: number; readonly looks: number; readonly block: bigint } | null,
+): WatchFailing | null {
+  return failing === null
+    ? null
+    : { sinceMs: failing.sinceMs, looks: failing.looks, block: Number(failing.block) }
+}
+
 /** How far a watch has read: the first block it has not read yet. */
 export interface WatchCursor {
   readonly next: bigint
@@ -201,11 +303,20 @@ export interface WatchCursor {
  * is refused whatever is asked of it is read by its parts, whole, down to the blocks it is refused for. Four requests
  * are on their way at once. Only a refusal for the size of an answer is read narrower: what the node refuses for its
  * load is asked for again a little later, one request at a time from then on, and any other failure ends the look,
- * which the next one begins again from the same block. What still cannot be read, while the node serves the logs of
- * a block it served before,
- * the watch goes past: everything else of the stretch is handed out, each block and what of it could not be read are
- * kept to say (`passed`), and whoever listens is told (`onPassed`) at once, or, within half a minute of the last
- * time, when that half minute is over: once for however many blocks.
+ * which the next one begins again from the same block. A request that fails in words of neither size nor load is asked
+ * for again as one refused for load is, five times at the most, unless the failure took a second or more: the latest
+ * block, the stretch whole and its pieces, and the request that asks whether the node serves logs at all. Words that a
+ * request got past when it was asked again are the node's way of stating its limit, unless they speak of time: they are
+ * waited out as its load from then on, five times a request at the most, in every look. A look after one that failed at
+ * the stretch from the watch's place asks for it the exact way at once. A stretch that fails other than for its size or
+ * the node's load in three looks, whole or at a piece, is read by pieces in the third all the same: a piece that fails
+ * so there is asked once more, the node's load waited out, at once if it failed at once and otherwise only if it is a
+ * single block that nobody answered in its time, and is taken for a refusal while the node answers for a block it
+ * served before. If the node does not, the look ends with nothing gone past. The node may refuse a heavy answer in words
+ * the watch does not know, or never finish it; it may also shed load in such words. What still cannot be read, while
+ * the node serves the logs of a block it served before, the watch goes past: everything else of the stretch is handed
+ * out, each block and what of it could not be read are kept to say (`passed`), and whoever listens is told (`onPassed`)
+ * at once, or, within half a minute of the last time, when that half minute is over: once for however many blocks.
  * Whoever keeps what the events would have told of reads it again from the chain. A node that serves no logs at all
  * is waited for: one request for a block it served before tells, and nothing is read narrower or passed for it.
  */
@@ -238,6 +349,24 @@ export class ChainWatch {
   #spoilt = -1
   /** Whether the node refused a request for its load in the look under way: one request at a time from then on. */
   #limited = false
+  /** A stretch that failed other than for its size or the node's load, by its first block: in how many looks, and the last. */
+  #failed: { readonly from: bigint; looks: number; lastLook: number } | undefined
+  /** The third look in which a stretch failed so, and the stretch's first block: it reads the stretch by pieces. */
+  #third: { readonly look: number; readonly from: bigint } | undefined
+  /** The failure that ended the look `#spoilt` names: the first request of it that failed so. */
+  #spoiledBy: unknown
+  /**
+   * Words in which the node has stated its limit: those of a failure, in words of neither size nor load and not of time,
+   * that the request got past when it was asked again. Waited out as its load from then on, as long as the watch runs.
+   */
+  readonly #limitWords = new Set<string>()
+  /** Failures in such words that were asked again as often as they may be: failures in other words from then on. */
+  readonly #pastLimit = new WeakSet<object>()
+  /** How long each failure took, from the request that it ended to its answer. */
+  readonly #tookMs = new WeakMap<object, number>()
+  /** The start of the first look that failed after the last that read up to the chain's latest block, and how many have. */
+  #failingSinceMs: number | undefined
+  #failingLooks = 0
   #backoffMs = BACKOFF_FIRST_MS
   /** How long the look under way has waited on the node's load. */
   #waitedMs = 0
@@ -282,6 +411,21 @@ export class ChainWatch {
     return this.#readAtMs
   }
 
+  /**
+   * Since when every look has failed, in how many looks, and the block the watch stands at: from the start of the first
+   * look that failed after the last that read up to the chain's latest block. Null while the last look read through,
+   * and before any failed. A watch that is not asked to look is not failing, however long its place stands.
+   */
+  get failing(): {
+    readonly sinceMs: number
+    readonly looks: number
+    readonly block: bigint
+  } | null {
+    return this.#failingSinceMs === undefined
+      ? null
+      : { sinceMs: this.#failingSinceMs, looks: this.#failingLooks, block: this.#next }
+  }
+
   /** Hands every new event to `listener`, in the order of the chain. */
   on(listener: (events: readonly DeskEvent[]) => void): void {
     this.#listeners.push(listener)
@@ -305,10 +449,25 @@ export class ChainWatch {
    * way wait for that one.
    */
   look(): Promise<void> {
-    this.#looking ??= this.#look().finally(() => {
+    this.#looking ??= this.#lookAndNote().finally(() => {
       this.#looking = undefined
     })
     return this.#looking
+  }
+
+  /** A look, and whether looks are failing: since the start of the first that failed after one that read through. */
+  async #lookAndNote(): Promise<void> {
+    const startedAtMs = this.#o.scheduler.now()
+    try {
+      await this.#look()
+    } catch (error) {
+      this.#failingSinceMs ??= startedAtMs
+      this.#failingLooks += 1
+      throw error
+    }
+    this.#failingSinceMs = undefined
+    this.#failingLooks = 0
+    this.#failed = undefined
   }
 
   /** Looks now and then every `everyMs`. Returns a function that stops it. */
@@ -342,7 +501,9 @@ export class ChainWatch {
     this.#limited = false
     this.#waitedMs = 0
     this.#backoffMs = BACKOFF_FIRST_MS
-    if (this.#anchor) {
+    // A stretch from the watch's place that failed other than for its size or the node's load is asked for the exact way:
+    // one request up to the latest block would hold it as well.
+    if (this.#anchor && this.#failed?.from !== this.#next) {
       // How far the latest block may be by now: a little faster than the chain's pace, to be on the safe side.
       const since = BigInt(Math.ceil(((now - this.#anchor.atMs) * 11) / (this.#blockMs * 10))) + 2n
       if (this.#anchor.block + since - this.#next < this.#maxRange) {
@@ -365,7 +526,7 @@ export class ChainWatch {
       }
     }
     // The exact way: up to a block that is known to exist, a stretch at a time.
-    const latest = await this.#patiently(() => client.getBlockNumber({ cacheTime: 0 }))
+    const latest = await this.#patiently(() => client.getBlockNumber({ cacheTime: 0 }), true)
     this.#servesNow = false
     while (this.#next <= latest) {
       const toBlock =
@@ -381,18 +542,52 @@ export class ChainWatch {
    * everything of it that the node serves is handed out, and what it will not serve, block by block, is gone past.
    */
   async #stretch(from: bigint, to: bigint): Promise<void> {
+    // The third look in which the stretch failed other than for its size or the node's load, whole or at a piece: it
+    // asks for the stretch whole once, and reads it by pieces. A look before it asks again as for a piece.
+    const third = this.#failedBefore(from) + 1 >= FAILED_LOOKS_BEFORE_PIECES
     let logs: Log[]
     try {
-      logs = await this.#logs(from, to)
+      logs = await this.#logs(from, to, !third)
     } catch (error) {
-      // Only a refusal for the answer's size is read by pieces. Anything else ends the look, and the next one asks again
+      // A refusal for the answer's size is read by pieces, and so is any other failure but the node's load that the same
+      // stretch has met in looks before, whole or at a piece. Anything else ends the look, and the next one asks again
       // from the same block: a node that serves no logs at all is waited for, and one that sheds load is asked later.
-      if (!refusedForSize(error)) throw error
+      const forSize = refusedForSize(error)
+      if (!forSize && this.#ofLoad(error)) throw error
+      // In how many looks the stretch has failed other than for its size or the node's load, whole or at a piece: this
+      // look among them if it did so whole, and if it was refused for its size, the looks before it.
+      const failedLooks = forSize ? this.#failedBefore(from) : this.#failedLooks(from)
+      if (!forSize && failedLooks < FAILED_LOOKS_BEFORE_PIECES) throw error
       if (!(await this.#serves(from))) throw error
+      // The third such look reads it by pieces, taking a failure of a piece for a refusal while the node answers.
+      if (third) {
+        this.#third = { look: this.#lookNumber, from }
+        this.#o.logger.warn(
+          'a stretch that failed in looks in a row, while the node served the block before it, is read by pieces',
+          {
+            from: from.toString(),
+            to: to.toString(),
+            looks: FAILED_LOOKS_BEFORE_PIECES,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        )
+      }
       const read: Read = { logs: [], unread: new Map() }
-      await this.#pieces(from, to, read)
-      // Before anything is gone past: does the node serve logs at all just now? A block it served whole says.
-      if (read.unread.size > 0) await this.#stillServes(from, error)
+      try {
+        await this.#pieces(from, to, read)
+        // Before anything is gone past: does the node serve logs at all just now? A block it served whole says.
+        if (read.unread.size > 0) await this.#stillServes(from, error)
+      } catch (failure) {
+        // A piece that failed other than for its size or the node's load, after it was asked again, is a look in which
+        // the stretch failed so. It is counted by the failure that ended the look: another request's word that the look
+        // had ended may come up first.
+        const ended = this.#spoilt === this.#lookNumber ? this.#spoiledBy : failure
+        if (this.#otherFailure(ended)) this.#failedLooks(from)
+        throw failure
+      } finally {
+        // A stretch after it in the same look is read as any other.
+        this.#third = undefined
+      }
       this.#hand(read.logs.sort(inChainOrder))
       for (const [block, what] of [...read.unread].sort(([one], [other]) =>
         one < other ? -1 : 1,
@@ -409,10 +604,14 @@ export class ChainWatch {
     this.#keep()
   }
 
-  /** A request for the logs of `from` to `to`. A stretch the node answers for is one it serves. */
-  async #logs(from: bigint, to: bigint): Promise<Log[]> {
-    const logs = await this.#patiently(() =>
-      this.#o.client.getLogs({ address: this.#addresses, fromBlock: from, toBlock: to }),
+  /**
+   * A request for the logs of `from` to `to`, asked again for a failure in other words if `askAgain`. A stretch the node
+   * answers for is one it serves.
+   */
+  async #logs(from: bigint, to: bigint, askAgain: AskAgain = false): Promise<Log[]> {
+    const logs = await this.#patiently(
+      () => this.#o.client.getLogs({ address: this.#addresses, fromBlock: from, toBlock: to }),
+      askAgain,
     )
     this.#served = to
     this.#servesNow = true
@@ -421,17 +620,33 @@ export class ChainWatch {
 
   /**
    * Whether the node serves logs at all just now: it has in this look, or it serves the logs of a block it served before,
-   * asked for once. Only for a node that serves others is a stretch it refuses read by pieces.
+   * asked for now. Only for a node that serves others is a stretch it refuses read by pieces.
    */
   async #serves(from: bigint): Promise<boolean> {
     if (this.#servesNow) return true
+    return (await this.#answers(from)).ok
+  }
+
+  /**
+   * Whether the node serves the logs of a block before the stretch from `from` that it served whole before, asked for
+   * now, and again as `askAgain` has it.
+   */
+  async #answers(
+    from: bigint,
+    askAgain: AskAgain = true,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: unknown }> {
     const served = this.#servedBefore(from)
-    if (served === undefined) return false
+    if (served === undefined) {
+      return {
+        ok: false,
+        error: new Error('no block before the stretch is known that the node served'),
+      }
+    }
     try {
-      await this.#logs(served, served)
-      return true
-    } catch {
-      return false
+      await this.#logs(served, served, askAgain)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error }
     }
   }
 
@@ -444,16 +659,34 @@ export class ChainWatch {
     return from > 0n ? from - 1n : undefined
   }
 
+  /**
+   * One more look in which the stretch from `from` failed other than for its size or the node's load, counted once in a
+   * look. Returns in how many looks it has since the watch last read through.
+   */
+  #failedLooks(from: bigint): number {
+    const failed = this.#failed
+    if (failed?.from !== from) {
+      this.#failed = { from, looks: 1, lastLook: this.#lookNumber }
+      return 1
+    }
+    if (failed.lastLook !== this.#lookNumber) {
+      failed.looks += 1
+      failed.lastLook = this.#lookNumber
+    }
+    return failed.looks
+  }
+
+  /** In how many looks before this one the stretch from `from` failed other than for its size or the node's load. */
+  #failedBefore(from: bigint): number {
+    const failed = this.#failed
+    if (failed?.from !== from) return 0
+    return failed.lastLook === this.#lookNumber ? failed.looks - 1 : failed.looks
+  }
+
   /** Throws `error` unless the node serves the logs of a block it served whole before, asked for now. */
   async #stillServes(from: bigint, error: unknown): Promise<void> {
-    const served = this.#servedBefore(from)
-    if (served === undefined) throw error
-    try {
-      await this.#logs(served, served)
-    } catch {
-      // It serves none at this moment: the watch waits for it, and passes nothing.
-      throw error
-    }
+    // If it serves none at this moment, the watch waits for it, and passes nothing.
+    if (!(await this.#answers(from)).ok) throw error
   }
 
   /**
@@ -551,21 +784,23 @@ export class ChainWatch {
   }
 
   /**
-   * One request for a piece of a stretch, in turn with the others: its logs, or undefined if the node refused it for its
-   * size. Any other failure ends the look, and no request of it is sent after it. A part served whole is not kept as the
-   * block served: the watch's place is still at the start of the stretch.
+   * One request for a piece of a stretch, in turn with the others: its logs, or undefined if the node refused it (see
+   * `#piece`). Any other failure ends the look, and no request of it is sent after it: the first such failure is kept as
+   * the one that ended it. A part served whole is not kept as the block served: the watch's place is still at the start
+   * of the stretch.
    */
   async #ask(ask: Ask, from: bigint, to: bigint): Promise<Log[] | undefined> {
     const look = this.#lookNumber
     await this.#turn()
     try {
-      if (this.#spoilt === look) throw new Error('the look ended: a request of it had failed')
-      const logs = await this.#patiently(() => this.#request(ask, from, to))
-      this.#servesNow = true
-      return logs
+      if (this.#spoilt === look) throw new LookEndedError()
+      const third = this.#third?.look === look ? this.#third.from : undefined
+      return await this.#piece(ask, from, to, third)
     } catch (error) {
-      if (refusedForSize(error)) return undefined
-      this.#spoilt = look
+      if (!(error instanceof LookEndedError) && this.#spoilt !== look) {
+        this.#spoilt = look
+        this.#spoiledBy = error
+      }
       throw error
     } finally {
       this.#turnDone()
@@ -573,26 +808,142 @@ export class ChainWatch {
   }
 
   /**
+   * A piece's logs, or undefined if the node refused it: for its size, or, in the third look in which its stretch failed
+   * so (`third`, the stretch's first block), in words of neither size nor load. Before such a failure is taken for a
+   * refusal the piece is asked for once more, the node's load waited out: at once if it failed at once, as a node that
+   * sheds at random sheds at once, and otherwise only if it is a single block that nobody answered in its time, before
+   * it is gone past: a failure the node took its time to state is its answer. Then the node is asked for a block it
+   * served before, once for each failure, and if it does not answer, the look ends with nothing gone past. That request
+   * is asked again for a failure in words a node may state its limit in, not of time: a failure that ends the look is
+   * what stops a node that sheds at random from being taken for one that refuses. If it gets past the words the piece
+   * failed in, they are the node's limit, and the piece is asked again as for its load. In the looks before the third
+   * the piece is asked again as `#patiently` has it.
+   */
+  async #piece(
+    ask: Ask,
+    from: bigint,
+    to: bigint,
+    third: bigint | undefined,
+  ): Promise<Log[] | undefined> {
+    const asked = async (
+      askAgain: boolean,
+    ): Promise<{ readonly logs: Log[] } | { readonly failure: unknown }> => {
+      try {
+        const logs = await this.#patiently(() => this.#request(ask, from, to), askAgain)
+        this.#servesNow = true
+        return { logs }
+      } catch (failure) {
+        return { failure }
+      }
+    }
+    let answer = await asked(third === undefined)
+    if ('logs' in answer) return answer.logs
+    let { failure } = answer
+    if (refusedForSize(failure)) return undefined
+    if (third === undefined || this.#ofLoad(failure)) throw failure
+    if (
+      !this.#isPastLimit(failure) &&
+      (this.#cameAtOnce(failure) || (from === to && gotNoAnswer(failure)))
+    ) {
+      answer = await asked(false)
+      if ('logs' in answer) return answer.logs
+      failure = answer.failure
+      if (refusedForSize(failure)) return undefined
+      if (this.#ofLoad(failure)) throw failure
+    }
+    const answered = await this.#answers(third, 'for its limit')
+    if (!answered.ok) throw answered.error
+    if (this.#ofLoad(failure)) {
+      answer = await asked(false)
+      if ('logs' in answer) return answer.logs
+      if (!refusedForSize(answer.failure) && this.#ofLoad(answer.failure)) throw answer.failure
+    }
+    return undefined
+  }
+
+  /**
    * A request, asked again while the node refuses it for its load: after half a second, then twice as long each time up
    * to eight; from the first such refusal on, one request at a time for the rest of the look. A look that has waited a
-   * minute in all on the node's load ends, and the next one goes on from the same block.
+   * minute in all on the node's load ends, and the next one goes on from the same block. A failure in words in which the
+   * node has stated its limit is asked again so five times at the most; with `askAgain`, a failure in other words that
+   * came within `SLOW_MS` is too, and with `'for its limit'` only one not in words of time. Once the request is
+   * answered, the words of every failure it got past that were not of time are the node's limit from then on.
    */
-  async #patiently<T>(work: () => Promise<T>): Promise<T> {
+  async #patiently<T>(work: () => Promise<T>, askAgain: AskAgain = false): Promise<T> {
+    const { scheduler } = this.#o
+    let askedAgain = 0
+    const gotPast = new Set<string>()
     for (;;) {
+      const startedAtMs = scheduler.now()
       try {
-        const answer = await this.#o.scheduler.track(work())
+        const answer = await scheduler.track(work())
         this.#backoffMs = BACKOFF_FIRST_MS
+        for (const words of gotPast) this.#learnLimit(words)
         return answer
       } catch (error) {
-        if (refusedForSize(error) || !refusedForLoad(error)) throw error
+        if (typeof error === 'object' && error !== null) {
+          this.#tookMs.set(error, scheduler.now() - startedAtMs)
+        }
+        if (refusedForSize(error)) throw error
+        if (!refusedForLoad(error)) {
+          const limit = this.#ofLoad(error)
+          const again =
+            askAgain !== false && this.#cameAtOnce(error) && (askAgain === true || !ofTime(error))
+          if (!(limit || again)) throw error
+          if (askedAgain >= OTHER_FAILURES_ASKED_AGAIN) {
+            if (limit && typeof error === 'object' && error !== null) this.#pastLimit.add(error)
+            throw error
+          }
+          askedAgain += 1
+          if (!ofTime(error)) gotPast.add(wordsOf(error))
+        }
         this.#limited = true
         const waitMs = this.#backoffMs
         if (this.#waitedMs + waitMs > WAITED_IN_A_LOOK_MS) throw error
         this.#waitedMs += waitMs
         this.#backoffMs = Math.min(this.#backoffMs * 2, BACKOFF_MOST_MS)
-        await this.#o.scheduler.sleep(waitMs)
+        await scheduler.sleep(waitMs)
       }
     }
+  }
+
+  /**
+   * Whether a failure is the node's load: HTTP 429 and the words the watch knows, or words in which the node has stated
+   * its limit, unless the failure was asked again in them as often as it may be.
+   */
+  #ofLoad(error: unknown): boolean {
+    if (refusedForLoad(error)) return true
+    if (ofTime(error) || !this.#limitWords.has(wordsOf(error))) return false
+    return !this.#isPastLimit(error)
+  }
+
+  /** A failure for neither the size of an answer nor the node's load, and not the word that the look had ended. */
+  #otherFailure(error: unknown): boolean {
+    return !refusedForSize(error) && !this.#ofLoad(error) && !(error instanceof LookEndedError)
+  }
+
+  #isPastLimit(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && this.#pastLimit.has(error)
+  }
+
+  /** How long a failure took from its request, as far as it is known. */
+  #tookOf(error: unknown): number {
+    return (typeof error === 'object' && error !== null ? this.#tookMs.get(error) : undefined) ?? 0
+  }
+
+  /** Whether a failure came within `SLOW_MS` of its request, as one a node sheds does. */
+  #cameAtOnce(error: unknown): boolean {
+    return this.#tookOf(error) < SLOW_MS
+  }
+
+  /** Takes words a request got past when it was asked again for the node's way of stating its limit, and says so once. */
+  #learnLimit(words: string): void {
+    if (this.#limitWords.has(words)) return
+    this.#limitWords.add(words)
+    this.#o.logger.warn(
+      'the node failed a request in words of its own that it got past when asked again: they are taken for its limit, and waited out as its load from now on',
+      { words },
+    )
   }
 
   #request(ask: Ask, from: bigint, to: bigint): Promise<Log[]> {

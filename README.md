@@ -2,6 +2,8 @@
 
 > Testnet simulation. Simulated prices. Test tokens have no value. No real stocks, derivatives or money are involved. Not an offer of any financial product or service.
 
+Not available to U.S. persons.
+
 **Decide the worst-case loss first.**
 
 Torii is a simulation of a two-way dealing desk for Japanese assets, settled in a test stablecoin on Base Sepolia. The desk quotes a bid and an ask. A client trades against the desk. As a rule the desk covers a trade with a simulated liquidity provider before it fills the client, and earns the markup. In calm times it fills a small order against its own book, inside a cap, and hedges that afterwards.

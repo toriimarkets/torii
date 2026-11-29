@@ -37,6 +37,33 @@ export function networkKeyOf(text: string): string | null {
 }
 
 /**
+ * A network address as a number, read as `networkKeyOf` reads it: an IPv4 address as its 32 bits, and an
+ * IPv6 address as the first 64 of its bits, its /64, by which the desk counts it. An IPv4 address that is
+ * written as an IPv6 one is the IPv4 address, and a zone is no part of the address.
+ * @returns Null if the text is no network address.
+ */
+export function addressBits(
+  text: string,
+):
+  | { readonly family: 4; readonly bits: number }
+  | { readonly family: 6; readonly prefix: bigint }
+  | null {
+  const given = text.trim()
+  if (isIP(given) === 4) {
+    const [a = 0, b = 0, c = 0, d = 0] = given.split('.').map(Number)
+    return { family: 4, bits: ((a * 256 + b) * 256 + c) * 256 + d }
+  }
+  if (isIP(given) !== 6) return null
+  const groups = groupsOf(given.split('%')[0] ?? '')
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    const [high = 0, low = 0] = groups.slice(6)
+    return { family: 4, bits: high * 65_536 + low }
+  }
+  const prefix = groups.slice(0, 4).reduce((sum, group) => (sum << 16n) + BigInt(group), 0n)
+  return { family: 6, prefix }
+}
+
+/**
  * The key by which the open API counts what comes from a caller: that of the network address it calls
  * from, or, for a caller that is named by no network address, such as the desk's own code in a test, the
  * name as it is.

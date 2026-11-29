@@ -12,9 +12,11 @@ import type { Address, Hex, TypedDataDomain } from 'viem'
 import type { DeskStatus } from '../status.ts'
 import type {
   AccountView,
+  DeclarationView,
   DeskApi,
   DrillsView,
   FaucetView,
+  HereView,
   ReconView,
   RelayResult,
   RiskView,
@@ -30,8 +32,10 @@ export type { Break, DailyReport, StatementLine } from '@desk/recon'
 export type { DeskStatus } from '../status.ts'
 export type {
   AccountView,
+  DeclarationView,
   DrillsView,
   FaucetView,
+  HereView,
   PositionView,
   ReconView,
   RelayResult,
@@ -113,6 +117,19 @@ export class RemoteDesk {
 
   account(address: Address): Promise<Wire<AccountView>> {
     return this.http.get(`/v1/accounts/${address}`)
+  }
+
+  /** What the open API takes from the network address this client calls from: nothing that opens, from the United States. */
+  here(): Promise<Wire<HereView>> {
+    return this.http.get('/v1/here')
+  }
+
+  /**
+   * Gives the declaration of an account that its owner is not a U.S. person and not in the United States, signed
+   * by a key of the account as a personal message (`declarationText`). The account's first opening comes after it.
+   */
+  declare(body: { account: Address; signature: Hex }): Promise<Wire<DeclarationView>> {
+    return this.http.post('/v1/declarations', body)
   }
 
   /** The faucet's grant, and where its hour stands: how many grants are left, and when the next comes if none is. */

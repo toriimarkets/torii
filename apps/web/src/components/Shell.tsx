@@ -1,3 +1,4 @@
+import { NOT_IN_THE_UNITED_STATES } from '@desk/sdk/client'
 import type { SymbolsView, Wire } from '../types.ts'
 import type { ReactNode } from 'react'
 import { short } from '../format.ts'
@@ -26,7 +27,8 @@ export type PageId = (typeof PAGES)[number][0]
 
 /**
  * What every page has: the notice that this is a simulation, the name, the pages, the clock
- * of the simulated day, and the wallet.
+ * of the simulated day, and the wallet. A visitor whose requests come from the United States
+ * is told under the notice that nothing opens from there, and what can still be done.
  */
 export function Shell(props: {
   readonly appName: string
@@ -34,6 +36,8 @@ export function Shell(props: {
   readonly onPage: (page: PageId) => void
   readonly clock: Wire<Pick<SymbolsView, 'day' | 'phase' | 'jst'>> | undefined
   readonly localChain: boolean
+  /** Whether the desk takes no opening from where this visitor's requests come from: the United States. */
+  readonly notHere: boolean
   readonly children: ReactNode
 }) {
   const wallet = useWallet()
@@ -54,6 +58,11 @@ export function Shell(props: {
         Testnet simulation. Simulated prices. Test tokens have no value. No real stocks, derivatives
         or money are involved. Not an offer of any financial product or service.
       </p>
+      {props.notHere && (
+        <p className="notice notice-here" role="status">
+          {NOT_IN_THE_UNITED_STATES}
+        </p>
+      )}
       <header className="masthead">
         <a
           className="wordmark"

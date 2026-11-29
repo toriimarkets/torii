@@ -62,6 +62,10 @@ Git submodules, each pinned to a release:
 
 The contracts in `contracts/src` were written for this repository. They import the OpenZeppelin parts named above and nothing else.
 
+Third-party data, kept in the repository:
+
+- **The network addresses of the United States.** `services/stack/data/us-addresses.bin` is made by `scripts/us-addresses.mjs` from DB-IP's IP to Country Lite, release 2026-11 (`dbip-country-lite-2026-11.csv.gz`, downloaded from [db-ip.com](https://db-ip.com/db/download/ip-to-country-lite) on 28 November 2026; SHA-256 of the download `e5c8459d638a272ece7f4d7cfa49dce18d91b4f403f6940ba9249bf0db3781fd`, and SHA-1 of the CSV in it `e2061015c43ec91c94a12191a6a613279eb94c0c`, as the release's page gives it). IP Geolocation by DB-IP, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is reduced to whether an address is in the United States, not listed, or elsewhere, and IPv6 is kept by /64: a /64 that holds an address of the United States counts as one. `us-addresses.json` beside it names the release, both checksums and the table's own, and the same download gives the same table, byte for byte. The open API reads it when it starts, and sends no visitor's address anywhere.
+
 CI uses these GitHub Actions, each pinned to a commit: `actions/checkout`, `actions/setup-node`, `pnpm/action-setup`, `foundry-rs/foundry-toolchain`. It also downloads the gitleaks 8.30.1 binary (MIT) and checks it against its published SHA-256 before running it.
 
 ## Where the numbers come from

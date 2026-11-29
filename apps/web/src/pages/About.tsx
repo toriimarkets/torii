@@ -67,6 +67,37 @@ export function About(props: { readonly config: ConfigView }) {
               The code is unaudited. A live product would be offered only where the law allows it.
               Nothing here is an offer.
             </p>
+            <p>Not available to U.S. persons.</p>
+            <p>
+              No position opens from a network address in the United States, and before an
+              account&apos;s first position its owner confirms not being a U.S. person and not being
+              in the United States. Where an address is comes from a copy of a country database kept
+              with the desk: no visitor&apos;s address is sent anywhere to be looked up.{' '}
+              <a href="https://db-ip.com" target="_blank" rel="noreferrer noopener">
+                IP Geolocation by DB-IP
+              </a>
+              , from its IP to Country Lite, licensed under{' '}
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                CC BY 4.0
+              </a>{' '}
+              and reduced to whether an address is in the United States.
+            </p>
+            <p>
+              What we keep of your network address. To run and protect the desk, the services keep a
+              visitor&apos;s network address in a few places: in a log line when an address is
+              turned away or the faucet warns, in log files deleted seven days after the day they
+              are written; beside a position, while it stays open, to apply the limit on positions
+              for each address; and the addresses turned away, given test tokens or registering a
+              session key, for up to a day and then until the next such entry is written. The
+              host&apos;s daily backups of the services&apos; disks keep these up to five days
+              longer. The open API also keeps addresses in memory for its rate limits, until the
+              service restarts. No address is sent anywhere to be looked up. The hosts of this site
+              and of the open API keep their own logs under their own terms.
+            </p>
           </div>
         </Section>
       </div>
