@@ -1402,6 +1402,36 @@ export class Engine implements ForcedExecutor {
   }
 
   /**
+   * The largest size the desk quotes a side of a symbol in right now, in steps of the smallest
+   * size it quotes: what its providers' books can hedge (`hedge`), up to the largest size it
+   * quotes at all (`sizes`), which is smaller on alert. `by` says which of the two holds it. A
+   * hedge that a size can take, a smaller one can take too. Null: not even the smallest.
+   */
+  largestQuote(
+    symbolId: number,
+    isBuy: boolean,
+  ): { readonly size: bigint; readonly by: 'hedge' | 'sizes' } | null {
+    const instrument = BY_ID.get(BigInt(symbolId))
+    if (!instrument) throw new InvalidRequestError(`no symbol has the id ${symbolId}`)
+    const sizes = this.quoteSizes(symbolId)
+    const step = sizes[0] ?? instrument.sizeStep
+    const top = sizes.at(-1) ?? step
+    const hedged = (steps: bigint): boolean =>
+      this.#priceNow(instrument, isBuy, steps * step) !== null
+    if (hedged(top / step)) return { size: top, by: 'sizes' }
+    if (!hedged(1n)) return null
+    // The largest number of steps that can be hedged: one that can, and one that cannot.
+    let can = 1n
+    let cannot = top / step
+    while (cannot - can > 1n) {
+      const middle = (can + cannot) / 2n
+      if (hedged(middle)) can = middle
+      else cannot = middle
+    }
+    return { size: can * step, by: 'hedge' }
+  }
+
+  /**
    * The reference price of a symbol as the engine sees it right now, with the sources that
    * entered it, those dropped for being off the market, and those that show nothing.
    */

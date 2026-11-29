@@ -71,9 +71,13 @@ export const systemScheduler: Scheduler = {
   clearTimeout: (handle) => {
     clearTimeout(handle as NodeJS.Timeout)
   },
+  // A sleep of no time lets what waits on the network go first: it resolves once the loop has read it. Timers of no
+  // time that follow one another can run back to back before it does, and a process that slices its work with them
+  // answers nobody meanwhile.
   sleep: (delayMs) =>
     new Promise((resolve) => {
-      setTimeout(resolve, delayMs)
+      if (delayMs <= 0) setImmediate(resolve)
+      else setTimeout(resolve, delayMs)
     }),
   track: (work) => work,
   spawn: (work) => {

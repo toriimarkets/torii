@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { explorerTx } from '../api/desk.ts'
 import { useQuotes } from '../api/hooks.ts'
 import { leverage as showLeverage, price, unitOf, usd, whole } from '../format.ts'
+import { largestSize, noPriceLine } from '../largest.ts'
 import { stocksShut } from '../opens.ts'
 import { orderFigures, usedUpWords } from '../ticket-math.ts'
 import type { AccountView, OrderResult, SymbolsView, Wire } from '../types.ts'
@@ -97,15 +98,16 @@ export function StartHere(props: {
     account: props.account,
   })
   const step = BigInt(symbol.sizeStep)
-  const largest = BigInt(symbol.quoteSizes.at(-1) ?? symbol.sizeStep)
+  // The largest size the desk sells right now: above it there is no price, and the step says why.
+  const largest = largestSize(symbol, true)
   const free = props.account ? BigInt(props.account.available) : null
   const lot = night ? step : 100n
   const why = !props.opens
     ? 'Opening positions is not available in the United States.'
     : size === null || size <= 0n || size % lot !== 0n
       ? `A size is a multiple of ${whole(lot)}.`
-      : size > largest
-        ? `The desk quotes up to ${whole(largest)} ${unitOf(symbol.kind, true)}.`
+      : largest === null || size > largest
+        ? noPriceLine(symbol, props.symbols.phase, 'buy')
         : !symbol.opening.open
           ? symbol.opening.why
           : figures.worstPrice === null
@@ -358,6 +360,17 @@ export function StartHere(props: {
               why ??
               'One click. Your session key signs, and the relayer pays the gas.'}
           </p>
+          {size !== null && largest !== null && size > largest && (
+            <button
+              type="button"
+              className="quiet set-largest"
+              onClick={() => {
+                setSizeText(largest.toString())
+              }}
+            >
+              Set {whole(largest)} {unitOf(symbol.kind, largest !== 1n)}
+            </button>
+          )}
         </form>
       )}
       {number < 4 && props.problem && (

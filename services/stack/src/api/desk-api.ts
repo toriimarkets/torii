@@ -698,6 +698,15 @@ export interface SymbolView {
   readonly sizeStep: bigint
   /** The sizes the desk quotes right now, smallest first. */
   readonly quoteSizes: readonly bigint[]
+  /**
+   * The largest size the desk quotes on each side right now, in steps of the smallest it quotes, and what holds it: the
+   * hedge its providers' books can take (`hedge`), or the largest size it quotes at all (`sizes`), smaller on alert. A
+   * size above it has no price. Null: no price on that side.
+   */
+  readonly largest: {
+    readonly buy: { readonly size: bigint; readonly by: 'hedge' | 'sizes' } | null
+    readonly sell: { readonly size: bigint; readonly by: 'hedge' | 'sizes' } | null
+  }
   readonly state: 'open' | 'closeOnly' | 'frozen'
   readonly lock: 'up' | 'down' | null
   /** Whether a position can be opened in it right now, and if not, why. */
@@ -1610,6 +1619,10 @@ export class DeskApi {
           kind: instrument.kind,
           sizeStep: instrument.sizeStep,
           quoteSizes: sizes,
+          largest: {
+            buy: engine.largestQuote(instrument.id, true),
+            sell: engine.largestQuote(instrument.id, false),
+          },
           state: STATE_NAMES[symbolTerms.state as keyof typeof STATE_NAMES],
           lock:
             symbolTerms.lock === LOCK.up ? 'up' : symbolTerms.lock === LOCK.down ? 'down' : null,
@@ -2518,8 +2531,8 @@ export class DeskApi {
    * the symbol's number and the interval, `3/5m`. It asks nothing of the node: the simulator works the candles out from
    * its price's path, and what it answered is kept for a second, so that however many ask, the simulator is asked at
    * most once a second for each symbol and interval.
-   * @throws {InvalidRequestError} for a symbol the desk does not list, and for an interval other than 1m, 5m, 15m and
-   * 1d.
+   * @throws {InvalidRequestError} for a symbol the desk does not list, and for an interval other than 1m, 5m, 15m, 1h,
+   * 4h, 8h and 1d.
    */
   candles(part: unknown): Promise<CandlesView> {
     const [symbolText, interval, ...rest] = (typeof part === 'string' ? part : '').split('/')
@@ -2531,7 +2544,7 @@ export class DeskApi {
     ) {
       return Promise.reject(
         new InvalidRequestError(
-          'candles are asked as /v1/candles/<symbol>/<interval>, of a symbol the desk lists, in 1m, 5m, 15m or 1d',
+          'candles are asked as /v1/candles/<symbol>/<interval>, of a symbol the desk lists, in 1m, 5m, 15m, 1h, 4h, 8h or 1d',
         ),
       )
     }

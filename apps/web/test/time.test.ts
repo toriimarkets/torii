@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { chartTime, instantOf } from '../src/chart-time.ts'
 import { simText, simTime, until, type Clock } from '../src/time.ts'
 
 const EPOCH = 1_794_000_000_000
@@ -69,5 +70,25 @@ describe('how long until a time', () => {
     expect(until(51_000, 1_000)).toBe('in 50 s')
     expect(until(241_000, 1_000)).toBe('in 4 min')
     expect(until(7_201_000, 1_000)).toBe('in 2.0 h')
+  })
+  it('names an instant on the first millisecond of a minute by that minute, late at night too', () => {
+    // Late at night 541 simulated minutes take 180 seconds: a minute is a third of a real second. The simulator begins a
+    // candle on the first whole millisecond of its minute, as here: 05:00 is 301 minutes after 23:59.
+    const lateNight = 1_620_000
+    for (const [minutes, jst] of [
+      [301, '05:00'],
+      [1, '00:00'],
+      [541, '09:00'],
+    ] as const) {
+      const into = lateNight + Math.ceil((minutes * 180_000) / 541)
+      expect(simTime(clock, EPOCH + into)?.jst).toBe(jst)
+      // And through the chart's time and back.
+      expect(simTime(clock, instantOf(chartTime(EPOCH + into)))?.jst).toBe(jst)
+    }
+    // Three candles of a minute late at night begin within one real second, and keep three times on the chart.
+    const starts = [302, 303, 304].map(
+      (minutes) => EPOCH + lateNight + Math.ceil((minutes * 180_000) / 541),
+    )
+    expect(new Set(starts.map(chartTime)).size).toBe(3)
   })
 })

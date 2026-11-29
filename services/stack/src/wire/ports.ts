@@ -196,7 +196,7 @@ export function simulatorRoutes(
       handle: async ([symbolId, interval]) => {
         if (!INSTRUMENTS.some((one) => one.id === symbolId) || !isCandleInterval(interval)) {
           throw new InvalidRequestError(
-            'candles are of a symbol the desk lists, in 1m, 5m, 15m or 1d',
+            'candles are of a symbol the desk lists, in 1m, 5m, 15m, 1h, 4h, 8h or 1d',
           )
         }
         const asOf = (): number => scheduler.now() - DEMO.candlesBehindMs

@@ -17,8 +17,20 @@ export function QuoteBoard(props: {
   readonly verified: boolean
   /** Puts a side and a size on the ticket. */
   readonly onPick: (pick: { readonly isBuy: boolean; readonly size: bigint }) => void
+  /** Why a size has no price on a side, or on both, and what has one: a line for each. */
+  readonly noPrice: { readonly buy: string; readonly sell: string; readonly both: string }
 }) {
   const { kind, quotes } = props
+  const noBuy = quotes.some(({ quote }) => quote.ask === 0n)
+  const noSell = quotes.some(({ quote }) => quote.bid === 0n)
+  const why =
+    noBuy && noSell
+      ? props.noPrice.both
+      : noBuy
+        ? props.noPrice.buy
+        : noSell
+          ? props.noPrice.sell
+          : null
   return (
     <section className="quotes" aria-label="Prices by size">
       <table>
@@ -60,7 +72,7 @@ export function QuoteBoard(props: {
                     {price(quote.bid, kind)}
                   </button>
                 ) : (
-                  'no price'
+                  <span aria-label="no price">—</span>
                 )}
               </td>
               <td className="num right">
@@ -76,7 +88,7 @@ export function QuoteBoard(props: {
                     {price(quote.ask, kind)}
                   </button>
                 ) : (
-                  'no price'
+                  <span aria-label="no price">—</span>
                 )}
               </td>
               <td className="num right faint">
@@ -88,6 +100,11 @@ export function QuoteBoard(props: {
               </td>
             </tr>
           ))}
+          {quotes.length > 0 && why !== null && (
+            <tr className="no-price">
+              <td colSpan={4}>{why}</td>
+            </tr>
+          )}
           {quotes.length === 0 && (
             <tr>
               <td colSpan={4} className="faint">

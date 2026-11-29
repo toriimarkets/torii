@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { Address } from 'viem'
+import type { CandleInterval } from '../types.ts'
 import { desk } from './desk.ts'
 
 /** What a client signs with: the chain, the contracts, the typed-data domains. Asked once. */
@@ -47,7 +48,7 @@ export function useQuotes(symbolId: number, size: bigint | null) {
  * The simulated price of a symbol in candles of an interval, up to now. A candle of a simulated minute is asked for
  * again every two seconds, a longer one every five. A look costs the node nothing: the simulator works the candles out.
  */
-export function useCandles(symbolId: number, interval: '1m' | '5m' | '15m' | '1d') {
+export function useCandles(symbolId: number, interval: CandleInterval) {
   return useQuery({
     queryKey: ['candles', symbolId, interval],
     queryFn: () => desk.candles(symbolId, interval),

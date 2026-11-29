@@ -9,7 +9,7 @@ import { startWorld, type World } from './world.ts'
  * What a position's take profit and stop loss never hold, and what is never sent for them. The request they hold names
  * the account and the symbol, not the position, and anybody may send it: so the desk keeps no request that settlement
  * has taken, none of an account with code, none older than the levels it would replace, and sends none for a position
- * that a fill opened or added to after the request was signed, even while that fill is still on its way to the chain.
+ * that a fill opened or added to after its levels were set, even while that fill is still on its way to the chain.
  */
 
 const FX = 1
@@ -171,7 +171,7 @@ describe('a level reached while a fill that opens is on its way', () => {
     while (now() < untilMs) await world.chain.scheduler.advanceBy(Math.min(10, untilMs - now()))
   }
 
-  it('has nothing sent for a position that a fill on its way added to, or opened after the request was signed', async () => {
+  it('has nothing sent for a position that a fill on its way added to, or opened after its levels were set', async () => {
     const { market } = world.stack.simulator
     const base = market.dayOf(FX, 0).openPx
     world.stack.simulator.addEvent({

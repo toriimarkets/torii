@@ -10,6 +10,7 @@ import {
   usd,
   whole,
 } from '../format.ts'
+import { largestSize, noPriceLine } from '../largest.ts'
 import { STOCKS_OPEN_AT } from '../opens.ts'
 import { orderFigures, usedUpWords } from '../ticket-math.ts'
 import type { AccountView, SymbolView, Wire } from '../types.ts'
@@ -76,6 +77,8 @@ export function Ticket(props: {
   readonly pick?: TicketPick | null
   /** While a stock is shut for the night: real minutes until it opens. Null: it is not. */
   readonly opensIn: number | null
+  /** The phase of the simulated day, as the open API names it: a size with no price says when it has one. */
+  readonly phase?: string
   /** Start here is open above: its button is the screen's one primary button, and the ticket's is drawn in outline. */
   readonly second?: boolean
   readonly onSize: (size: bigint | null) => void
@@ -171,13 +174,15 @@ export function Ticket(props: {
   const setAside = account?.lockedForOrders.find((one) => one.symbolId === symbol.id)
   const short = margin !== null && available !== null && margin > available
   const closed = !symbol.opening.open
-  const largest = BigInt(symbol.quoteSizes.at(-1) ?? symbol.sizeStep)
+  // The largest size the desk quotes on this side right now: above it there is no price, and the ticket says why.
+  const largest = largestSize(symbol, isBuy)
+  const over = props.step === null && size !== null && largest !== null && size > largest
   const why =
     props.step === null
       ? size === null
         ? `A size is a multiple of ${whole(step)}.`
-        : size > largest
-          ? `The desk quotes up to ${whole(largest)} ${unitOf(symbol.kind, true)}.`
+        : largest === null || size > largest
+          ? noPriceLine(symbol, props.phase, isBuy ? 'buy' : 'sell')
           : shown === null
             ? 'The desk shows no price for this size.'
             : closed
@@ -500,6 +505,17 @@ export function Ticket(props: {
               : 'One click. Your session key signs, and the relayer pays the gas.'
             : stepNote(props.step, props.declares))}
       </p>
+      {over && (
+        <button
+          type="button"
+          className="quiet set-largest"
+          onClick={() => {
+            setSizeText(largest.toString())
+          }}
+        >
+          Set {whole(largest)} {unitOf(symbol.kind, largest !== 1n)}
+        </button>
+      )}
     </form>
   )
 }

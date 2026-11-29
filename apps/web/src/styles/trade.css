@@ -194,6 +194,43 @@
 .ruler {
   margin: var(--s4) 0 0;
 }
+/* Under the prices by size: why a size has no price, and the largest that has one. It wraps where the figures do not. */
+.quotes tr.no-price td {
+  padding-top: var(--s2);
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+  white-space: normal;
+}
+/* Sets the ticket's size to the largest the desk quotes. */
+button.set-largest {
+  margin-top: var(--s1);
+}
+/* On the Trade page the band is one line, and tomorrow's under it once announced: the ruler unfolds below on asking. */
+.band-line {
+  margin-top: var(--s5);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.band-figures,
+.band-tomorrow {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+.band-tomorrow {
+  margin-top: var(--s1);
+}
+button.band-toggle {
+  margin-top: var(--s2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-s);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 .band-ruler {
   display: block;
   width: 100%;

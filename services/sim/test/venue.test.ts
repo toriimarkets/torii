@@ -174,9 +174,29 @@ describe('the quotes of the liquidity providers', () => {
     expect(spreadBps(0.1)).toBeLessThan(30)
     expect(spreadBps(0.3)).toBeGreaterThan(45)
     expect(spreadBps(0.8)).toBeGreaterThan(75)
-    expect(sim.quotes.bookOf(synthetic, toyota, at(0, 0.1))?.asks[0]?.size).toBe(3_000n)
-    expect(sim.quotes.bookOf(synthetic, toyota, at(0, 0.3))?.asks[0]?.size).toBe(1_000n)
-    expect(sim.quotes.bookOf(synthetic, toyota, at(0, 0.8))?.asks[0]?.size).toBe(500n)
+    // Three levels, each further from the price than the last, that hold together what one level held before: 3,000
+    // shares by day, 1,000 over lunch and 500 at night.
+    for (const [share, sizes] of [
+      [0.1, [200n, 800n, 2_000n]],
+      [0.3, [100n, 300n, 600n]],
+      [0.8, [100n, 100n, 300n]],
+    ] as const) {
+      const book = sim.quotes.bookOf(synthetic, toyota, at(0, share))
+      const asks = book?.asks ?? []
+      const bids = book?.bids ?? []
+      expect(asks.map((level) => level.size)).toEqual(sizes)
+      expect(bids.map((level) => level.size)).toEqual(sizes)
+      for (let level = 1; level < 3; level += 1) {
+        expect((asks[level]?.px ?? 0n) > (asks[level - 1]?.px ?? 0n)).toBe(true)
+        expect((bids[level]?.px ?? 0n) < (bids[level - 1]?.px ?? 0n)).toBe(true)
+      }
+      // The third is two and a half times as far from the price as the first, less what rounding each level away from
+      // the price to a whole tick adds to the first.
+      const wide = Number((asks[2]?.px ?? 0n) - (bids[2]?.px ?? 0n))
+      const first = Number((asks[0]?.px ?? 0n) - (bids[0]?.px ?? 0n))
+      expect(wide / first).toBeGreaterThanOrEqual(2)
+      expect(wide / first).toBeLessThan(3)
+    }
     // Stocks are paused after the close.
     expect(sim.quotes.bookOf(synthetic, toyota, at(0, 0.61))).toBeNull()
     expect(sim.quotes.bookOf(synthetic, USD_JPY, at(0, 0.1))).toBeNull()

@@ -136,18 +136,26 @@ const FX_LEVELS = [200_000n, 800_000n, 2_000_000n] as const
 const INDEX_LEVELS = [100n, 300n, 600n] as const
 const LEVEL_WIDTH = [1, 1.5, 2.5] as const
 
-/** `LP-S2`: half its spread in basis points, and the shares it shows, by phase. Null: no quote. */
+/**
+ * `LP-S2`: half its spread in basis points, and the shares of each of its three levels, by phase. The levels widen as the
+ * pair's and the index's do (`LEVEL_WIDTH`), so a larger order pays for the depth it takes. Together they hold what one
+ * level held before: by day 200 shares at the first level's price, 1,000 within the second's and 3,000 within the
+ * third's, over lunch 1,000 and at night 500. Null: no quote.
+ */
 const SYNTHETIC: Record<
   PhaseId,
-  { readonly halfSpreadBps: number; readonly shares: bigint } | null
+  { readonly halfSpreadBps: number; readonly levels: readonly bigint[] } | null
 > = {
-  morning: { halfSpreadBps: 12, shares: 3_000n },
-  lunch: { halfSpreadBps: 25, shares: 1_000n },
-  afternoon: { halfSpreadBps: 12, shares: 3_000n },
+  morning: { halfSpreadBps: 12, levels: [200n, 800n, 2_000n] },
+  lunch: { halfSpreadBps: 25, levels: [100n, 300n, 600n] },
+  afternoon: { halfSpreadBps: 12, levels: [200n, 800n, 2_000n] },
   afterClose: null,
-  night: { halfSpreadBps: 40, shares: 500n },
-  lateNight: { halfSpreadBps: 40, shares: 500n },
+  night: { halfSpreadBps: 40, levels: [100n, 100n, 300n] },
+  lateNight: { halfSpreadBps: 40, levels: [100n, 100n, 300n] },
 }
+
+/** `LEVEL_WIDTH` in halves, so that a stock's levels are worked out in whole numbers: 1, 1.5 and 2.5 times. */
+const LEVEL_HALVES = [2n, 3n, 5n] as const
 
 const FX_GRID: Px = 10n
 const INDEX_GRID: Px = 50_000n
@@ -255,15 +263,18 @@ export class LpQuotes {
     const halfRaw = (px * BigInt(terms.halfSpreadBps)) / 10_000n
     const half = halfRaw < tick ? tick : halfRaw
     const { band } = this.#market.dayOf(instrument.id, clock.day)
-    const bidPx = down(px - half, tick)
-    const askPx = up(px + half, tick)
-    return {
-      lpId: lp.id,
-      symbolId: instrument.id,
-      timeMs: nowMs,
-      // Nobody sells a stock that is locked at its upper limit, and nobody buys one locked at its lower.
-      bids: lock === 'down' || bidPx < band.lowPx ? [] : [{ px: bidPx, size: terms.shares }],
-      asks: lock === 'up' || askPx > band.highPx ? [] : [{ px: askPx, size: terms.shares }],
+    const bids: Level[] = []
+    const asks: Level[] = []
+    for (const [index, size] of terms.levels.entries()) {
+      // Each level a whole tick of its own price away, rounded away from the price: a level never quotes inside one.
+      const width = (half * (LEVEL_HALVES[index] ?? 2n)) / 2n
+      const bidPx = down(px - width, tickSize(px - width, instrument.tickTable))
+      const askPx = up(px + width, tickSize(px + width, instrument.tickTable))
+      // Nobody sells a stock that is locked at its upper limit, nobody buys one locked at its lower, and no level stands
+      // outside the band.
+      if (lock !== 'down' && bidPx >= band.lowPx) bids.push({ px: bidPx, size })
+      if (lock !== 'up' && askPx <= band.highPx) asks.push({ px: askPx, size })
     }
+    return { lpId: lp.id, symbolId: instrument.id, timeMs: nowMs, bids, asks }
   }
 }

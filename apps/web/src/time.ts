@@ -31,10 +31,11 @@ export function simTime(config: Clock, timeMs: number): SimTime | null {
   for (const phase of config.phases) {
     const lengthMs = phase.seconds * 1_000
     if (into < startMs + lengthMs || phase === config.phases.at(-1)) {
-      const part = Math.min(1, Math.max(0, (into - startMs) / lengthMs))
-      const minute =
-        Math.floor(phase.jstStartMinute + part * (phase.jstEndMinute - phase.jstStartMinute)) %
-        1_440
+      // In whole numbers, so that an instant on a minute's first millisecond is named by that minute and not the one
+      // before: late at night a simulated minute lasts a third of a real second.
+      const intoPhase = Math.min(lengthMs, Math.max(0, Math.round(into - startMs)))
+      const span = phase.jstEndMinute - phase.jstStartMinute
+      const minute = (phase.jstStartMinute + Math.floor((intoPhase * span) / lengthMs)) % 1_440
       const two = (value: number): string => String(value).padStart(2, '0')
       return {
         day,

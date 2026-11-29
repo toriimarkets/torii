@@ -30,7 +30,7 @@ describe('candles of the simulated price', () => {
     const source = market()
     const book = new CandleBook(source, clock)
     const now = at(3, 0.4321)
-    for (const interval of ['1m', '5m', '15m', '1d'] as const) {
+    for (const interval of ['1m', '5m', '15m', '1h', '4h', '8h', '1d'] as const) {
       const { candles, asOfMs } = book.candles(TOYOTA, interval, now)
       const last = candles.at(-1)
       expect(asOfMs).toBe(now)
@@ -117,7 +117,7 @@ describe('candles of the simulated price', () => {
       },
       now,
     )
-    for (const interval of ['1m', '15m', '1d'] as CandleInterval[]) {
+    for (const interval of ['1m', '15m', '1h', '8h', '1d'] as CandleInterval[]) {
       expect(new CandleBook(scripted, clock).candles(KIOXIA, interval, now)).toEqual(
         new CandleBook(plain, clock).candles(KIOXIA, interval, now),
       )
@@ -134,11 +134,11 @@ describe('candles of the simulated price', () => {
     const book = new CandleBook(market(), clock)
     expect(book.candles(TOYOTA, '1d', at(80, 0.5), 10_000).candles).toHaveLength(MOST_DAYS)
     expect(book.candles(TOYOTA, '1m', at(80, 0.5), 10_000).candles).toHaveLength(MOST_CANDLES)
-  })
+  }, 60_000)
 
   it('take the running candle on from where it was, the same as worked out whole', () => {
     const one = new CandleBook(market(), clock)
-    for (const interval of ['1m', '15m', '1d'] as const) {
+    for (const interval of ['1m', '15m', '4h', '1d'] as const) {
       for (const share of [0.1, 0.1004, 0.25, 0.25, 0.5, 0.9]) {
         const now = at(6, share)
         expect(one.candles(TOYOTA, interval, now)).toEqual(
@@ -146,7 +146,7 @@ describe('candles of the simulated price', () => {
         )
       }
     }
-  })
+  }, 60_000)
 
   it('work out what an answer lacks a day of the path at a time, newest first, and then answer as at once', async () => {
     const now = at(30, 0.4)
@@ -168,10 +168,26 @@ describe('candles of the simulated price', () => {
     }
     const first = shared.fill(USD_JPY.id, '1d', () => now, pause)
     expect(shared.fill(USD_JPY.id, '1d', () => now, pause)).toBe(first)
-    await first
-    expect(pauses).toBe(29)
+    // Another symbol's working-out takes turns with it, slice by slice: a pause after each of the sixty slices.
+    const other = shared.fill(TOYOTA, '1d', () => now, pause)
+    await Promise.all([first, other])
+    expect(pauses).toBe(60)
     expect(shared.candles(USD_JPY.id, '1d', now)).toEqual(
       new CandleBook(market(), clock).candles(USD_JPY.id, '1d', now),
     )
-  })
+  }, 60_000)
+  it('answer no more than sixty simulated days, whatever the interval, and the hours of a day begin at its morning open', () => {
+    const book = new CandleBook(market(), clock)
+    const now = at(80, 0.5)
+    expect(book.candles(TOYOTA, '1h', now, 10_000).candles).toHaveLength(300)
+    expect(book.candles(TOYOTA, '4h', now, 10_000).candles).toHaveLength(300)
+    expect(book.candles(TOYOTA, '8h', now, 10_000).candles).toHaveLength(180)
+    // Eight hours from 09:00: 09:00, 17:00 and 01:00 of each simulated day, by the simulated clock.
+    const eights = book.candles(TOYOTA, '8h', at(10, 0.999)).candles.slice(-3)
+    expect(eights.map((candle) => clockAt(candle.startMs, clock).jstText.slice(0, 5))).toEqual([
+      '09:00',
+      '17:00',
+      '01:00',
+    ])
+  }, 60_000)
 })

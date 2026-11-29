@@ -3,22 +3,31 @@ import type { Market } from './market.ts'
 
 /**
  * The intervals a chart of the simulated price is drawn in, in simulated minutes. A simulated day has 1,440, so `1d`
- * is a day: its candle runs from the morning open to the next morning open.
+ * is a day: its candle runs from the morning open to the next morning open. Each divides the day, so that every day's
+ * candles begin at its morning open.
  */
-export const CANDLE_INTERVALS = { '1m': 1, '5m': 5, '15m': 15, '1d': 1_440 } as const
+export const CANDLE_INTERVALS = {
+  '1m': 1,
+  '5m': 5,
+  '15m': 15,
+  '1h': 60,
+  '4h': 240,
+  '8h': 480,
+  '1d': 1_440,
+} as const
 export type CandleInterval = keyof typeof CANDLE_INTERVALS
 
-/** The most candles one request is answered with, of the intervals within a day. */
+/** The most candles one request is answered with. */
 export const MOST_CANDLES = 300
 /**
- * The most candles of a day one request is answered with: each walks a day of the path, so sixty days are worked out
- * where three hundred minutes would be a fifth of one.
+ * The most simulated days an answer covers: a candle walks the path of the time it covers, so sixty days are worked out
+ * at the most, where three hundred minutes would be a fifth of one. Sixty days' candles, or eight hours' over twenty.
  */
 export const MOST_DAYS = 60
 
-/** The most candles a request of an interval is answered with. */
+/** The most candles a request of an interval is answered with: three hundred, and no more than sixty days of them. */
 export function mostCandlesOf(interval: CandleInterval): number {
-  return interval === '1d' ? MOST_DAYS : MOST_CANDLES
+  return Math.min(MOST_CANDLES, Math.floor((MOST_DAYS * 1_440) / CANDLE_INTERVALS[interval]))
 }
 
 /** One interval of the simulated price: where it began, the highest and lowest it went, and where it ended. */
@@ -79,6 +88,8 @@ export class CandleBook {
   >()
   /** The working-out under way for each symbol and interval: whoever asks meanwhile waits for the same. */
   readonly #working = new Map<string, Promise<void>>()
+  /** The last slice of working-out asked for: slices run one at a time, across every symbol and interval. */
+  #turns: Promise<unknown> = Promise.resolve()
   /** For each interval, where its candles begin, in milliseconds after a day's start, and where the day ends. */
   readonly #offsets = new Map<CandleInterval, readonly number[]>()
 
@@ -145,9 +156,10 @@ export class CandleBook {
   }
 
   /**
-   * Works out every ended candle that `candles` would lack, a day of the path at a time, with `pause` between the
-   * slices, so that whoever runs this answers others meanwhile. One working-out runs for a symbol and an interval:
-   * whoever asks meanwhile waits for it.
+   * Works out every ended candle that `candles` would lack, a day of the path at a time, with `pause` after each slice,
+   * so that whoever runs this answers others meanwhile. Slices run one at a time, across every symbol and interval, in
+   * the order they are asked for: many first answers at once take turns slice by slice, and each pause comes after one
+   * slice, not after one of each. One working-out runs for a symbol and an interval: whoever asks meanwhile waits for it.
    * @param nowOf The time, asked again for each slice.
    */
   fill(
@@ -159,15 +171,29 @@ export class CandleBook {
     const key = `${String(symbolId)}:${interval}`
     const under = this.#working.get(key)
     if (under) return under
+    const slice = (): boolean => this.workOut(symbolId, interval, nowOf(), this.#market.stepsPerDay)
     const work = (async () => {
       try {
-        while (!this.workOut(symbolId, interval, nowOf(), this.#market.stepsPerDay)) await pause()
+        while (!(await this.#inTurn(slice, pause))) {
+          // Its next slice takes its turn behind those asked for meanwhile.
+        }
       } finally {
         this.#working.delete(key)
       }
     })()
     this.#working.set(key, work)
     return work
+  }
+
+  /** Runs `slice` once every slice asked for before it has run, and `pause` after it, before the next may run. */
+  #inTurn<T>(slice: () => T, pause: () => Promise<void>): Promise<T> {
+    const run = this.#turns.then(async () => {
+      const result = slice()
+      await pause()
+      return result
+    })
+    this.#turns = run.catch(() => undefined)
+    return run
   }
 
   /** The candles of an interval that a request at `nowMs` is answered with, newest first, the first of them running. */

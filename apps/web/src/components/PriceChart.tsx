@@ -10,6 +10,7 @@ import {
 } from 'lightweight-charts'
 import { useEffect, useRef, useState } from 'react'
 import { useCandles } from '../api/hooks.ts'
+import { chartTime, instantOf } from '../chart-time.ts'
 import { price } from '../format.ts'
 import { nowOf } from '../now.ts'
 import { simTime, type Clock } from '../time.ts'
@@ -19,8 +20,13 @@ const INTERVALS = [
   ['1m', '1 min'],
   ['5m', '5 min'],
   ['15m', '15 min'],
+  ['1h', '1 h'],
+  ['4h', '4 h'],
+  ['8h', '8 h'],
   ['1d', '1 day'],
 ] as const
+/** The intervals of hours, whose candles span days: each is named by its day and its time. */
+const HOURS: ReadonlySet<string> = new Set(['1h', '4h', '8h'])
 type Interval = (typeof INTERVALS)[number][0]
 
 /** A price of the open API, JPY x 1e4, as the chart draws it: in yen. Only drawn: nothing decides on it. */
@@ -35,7 +41,7 @@ const EDGE_PX = 28
 
 /**
  * The simulated price of a symbol in candles, with the day's limit band and its base: the band in indigo, as the
- * limits contract holds it, and the base as a faint line. Intervals are simulated minutes, or a simulated day, and the
+ * limits contract holds it, and the base as a faint line. Intervals are simulated minutes or hours, or a simulated day, and the
  * time axis says simulated Tokyo time. A candle that rose is drawn open, one that fell filled: ink on paper, and no
  * second colour. A symbol that takes no opening says so over the chart.
  */
@@ -58,7 +64,7 @@ export function PriceChart(props: { readonly symbol: Wire<SymbolView>; readonly 
     if (!element) return
     const ink = token('--ink')
     const label = (time: Time): string => {
-      const at = simTime(clockRef.current, Number(time) * 1_000)
+      const at = simTime(clockRef.current, instantOf(Number(time)))
       return at ? `day ${String(at.day)} ${at.jst}` : ''
     }
     const made = createChart(element, {
@@ -76,11 +82,14 @@ export function PriceChart(props: { readonly symbol: Wire<SymbolView>; readonly 
         borderColor: token('--rule-strong'),
         // Room after the last candle for the label under it, which would be cut at the edge.
         rightOffsetPixels: EDGE_PX,
-        // A day's candles are named by their day, the others by their simulated time.
+        // A day's candles are named by their day, those of hours, which span days, by their day and their time, and
+        // those of minutes by their simulated time.
         tickMarkFormatter: (time: Time) => {
-          const at = simTime(clockRef.current, Number(time) * 1_000)
+          const at = simTime(clockRef.current, instantOf(Number(time)))
           if (!at) return ''
-          return intervalRef.current === '1d' ? `day ${String(at.day)}` : at.jst
+          const shown = intervalRef.current
+          if (shown === '1d') return `day ${String(at.day)}`
+          return HOURS.has(shown) ? `day ${String(at.day)} ${at.jst}` : at.jst
         },
       },
       localization: { timeFormatter: label },
@@ -135,7 +144,7 @@ export function PriceChart(props: { readonly symbol: Wire<SymbolView>; readonly 
     })
     drawn.setData(
       candles.data.candles.map((candle) => ({
-        time: Math.floor(candle.startMs / 1_000) as UTCTimestamp,
+        time: chartTime(candle.startMs) as UTCTimestamp,
         open: yen(candle.open),
         high: yen(candle.high),
         low: yen(candle.low),

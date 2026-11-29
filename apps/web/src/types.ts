@@ -3,6 +3,7 @@ export type { Wire } from '@desk/sdk/client'
 export type {
   AccountView,
   Break,
+  CandleInterval,
   ConfigView,
   DailyReport,
   DeskStatus,

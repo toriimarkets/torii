@@ -1,7 +1,7 @@
 import { ApiError, hashQuote, signerOf } from '@desk/sdk/client'
 import { domainOf } from '@desk/stack/client'
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useAccountView, useHere, useQuotes } from '../api/hooks.ts'
 import { BandRuler } from '../components/BandRuler.tsx'
 import { BudgetCut } from '../components/BudgetCut.tsx'
@@ -20,6 +20,7 @@ import {
 } from '../components/Ticket.tsx'
 import { TopUp } from '../components/TopUp.tsx'
 import { price, unitOf, usd, whole } from '../format.ts'
+import { noPriceLine } from '../largest.ts'
 import { nowOf } from '../now.ts'
 import { minutesToOpen, stocksShut } from '../opens.ts'
 import { reachInWords } from '../reach.ts'
@@ -85,6 +86,9 @@ export function Trade(props: {
 
   // The ruler is drawn in the box its column has room for, so that its figures stay readable.
   const [rulerRef, rulerSize, rulerWidth] = useRulerSize<HTMLElement>()
+  // The band ruler is folded away on this page until it is asked for: one line says the band.
+  const [bandOpen, setBandOpen] = useState(false)
+  const bandId = useId()
 
   // A wallet that comes back finds the session this tab still holds.
   useEffect(() => {
@@ -249,6 +253,8 @@ export function Trade(props: {
       : null
   const low = BigInt(symbol.band.low)
   const high = BigInt(symbol.band.high)
+  const nextLow = BigInt(symbol.band.nextLow)
+  const nextHigh = BigInt(symbol.band.nextHigh)
 
   return (
     <div className="trade-page">
@@ -344,6 +350,11 @@ export function Trade(props: {
             <QuoteBoard
               kind={symbol.kind}
               quotes={quotes.data?.quotes ?? []}
+              noPrice={{
+                buy: noPriceLine(symbol, symbols.phase, 'buy'),
+                sell: noPriceLine(symbol, symbols.phase, 'sell'),
+                both: noPriceLine(symbol, symbols.phase, 'both'),
+              }}
               size={size}
               deskSigner={quotes.data?.deskSigner ?? null}
               verified={verified}
@@ -353,51 +364,87 @@ export function Trade(props: {
             />
           </div>
 
-          <figure className="ruler" ref={rulerRef}>
-            <BandRuler
-              size={rulerSize}
-              boxWidth={rulerWidth}
-              kind={symbol.kind}
-              low={BigInt(symbol.band.low)}
-              high={BigInt(symbol.band.high)}
-              price={mark}
-              nextLow={BigInt(symbol.band.nextLow)}
-              nextHigh={BigInt(symbol.band.nextHigh)}
-              day={symbol.band.day}
-              lock={symbol.lock}
-              {...(position && position.bankruptcyPrice !== null
-                ? {
-                    bankruptcy: {
-                      price: BigInt(position.bankruptcyPrice),
-                      entry: BigInt(position.entryPrice),
-                      isLong: held > 0n,
-                    },
-                  }
-                : {})}
-              {...(preview ? { preview } : {})}
-            />
-            <figcaption>
+          {/* Today's band in one line, and tomorrow's once it is announced. The ruler and what it says unfold below. */}
+          <section className="band-line" aria-label="Today's limit band">
+            <p className="band-figures">
               <span className="onchain">
-                The band of simulated day {symbol.band.day}, as the limits contract holds it.
-              </span>{' '}
-              {symbol.kind === 'stock'
-                ? 'A stock cannot trade outside it, and a position posts enough margin to reach its far end.'
-                : 'A fill outside it does not settle.'}
-              {usedUp && (
-                <>
-                  {' '}
-                  <span className="ruler-says">
-                    {usedUp.of}: margin used up at{' '}
-                    <span className="num">{price(usedUp.price, symbol.kind)}</span>
-                    {/* Only a stock's margin is meant to reach past its band: there, inside is an alarm. */}
-                    {symbol.kind !== 'stock'
-                      ? '.'
-                      : `, ${reachInWords(usedUp.price, low, high, usedUp.shortOf)}.`}
-                  </span>
-                </>
-              )}
-            </figcaption>
-          </figure>
+                Limit down <span className="num">{price(low, symbol.kind)}</span>
+              </span>
+              {' · '}
+              <span>
+                Base <span className="num">{price(low + (high - low) / 2n, symbol.kind)}</span>
+              </span>
+              {' · '}
+              <span className="onchain">
+                Limit up <span className="num">{price(high, symbol.kind)}</span>
+              </span>
+            </p>
+            {nextHigh > 0n && (
+              <p className="band-tomorrow">
+                Tomorrow: <span className="num">{price(nextLow, symbol.kind)}</span> to{' '}
+                <span className="num">{price(nextHigh, symbol.kind)}</span>
+              </p>
+            )}
+            <button
+              type="button"
+              className="band-toggle"
+              aria-expanded={bandOpen}
+              aria-controls={bandId}
+              onClick={() => {
+                setBandOpen((open) => !open)
+              }}
+            >
+              {bandOpen ? 'Fold the limit band away' : 'How the limit band protects you'}
+            </button>
+          </section>
+
+          {bandOpen && (
+            <figure className="ruler" id={bandId} ref={rulerRef}>
+              <BandRuler
+                size={rulerSize}
+                boxWidth={rulerWidth}
+                kind={symbol.kind}
+                low={BigInt(symbol.band.low)}
+                high={BigInt(symbol.band.high)}
+                price={mark}
+                nextLow={BigInt(symbol.band.nextLow)}
+                nextHigh={BigInt(symbol.band.nextHigh)}
+                day={symbol.band.day}
+                lock={symbol.lock}
+                {...(position && position.bankruptcyPrice !== null
+                  ? {
+                      bankruptcy: {
+                        price: BigInt(position.bankruptcyPrice),
+                        entry: BigInt(position.entryPrice),
+                        isLong: held > 0n,
+                      },
+                    }
+                  : {})}
+                {...(preview ? { preview } : {})}
+              />
+              <figcaption>
+                <span className="onchain">
+                  The band of simulated day {symbol.band.day}, as the limits contract holds it.
+                </span>{' '}
+                {symbol.kind === 'stock'
+                  ? 'A stock cannot trade outside it, and a position posts enough margin to reach its far end.'
+                  : 'A fill outside it does not settle.'}
+                {usedUp && (
+                  <>
+                    {' '}
+                    <span className="ruler-says">
+                      {usedUp.of}: margin used up at{' '}
+                      <span className="num">{price(usedUp.price, symbol.kind)}</span>
+                      {/* Only a stock's margin is meant to reach past its band: there, inside is an alarm. */}
+                      {symbol.kind !== 'stock'
+                        ? '.'
+                        : `, ${reachInWords(usedUp.price, low, high, usedUp.shortOf)}.`}
+                    </span>
+                  </>
+                )}
+              </figcaption>
+            </figure>
+          )}
 
           {position && (
             <section className="position" aria-label={`Your position in ${symbol.name}`}>
@@ -502,6 +549,7 @@ export function Trade(props: {
           <Ticket
             key={symbol.id}
             symbol={symbol}
+            phase={symbols.phase}
             bid={quoted && quoted.bid > 0n ? quoted.bid : null}
             ask={quoted && quoted.ask > 0n ? quoted.ask : null}
             fxMark={fxMark === null ? null : BigInt(fxMark)}

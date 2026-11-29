@@ -8,6 +8,7 @@ import {
   type SignedQuote,
   type Wire,
 } from '@desk/sdk/client'
+import type { CandleInterval } from '@desk/sim'
 import type { Address, Hex, TypedDataDomain } from 'viem'
 import type { DeskStatus } from '../status.ts'
 import type {
@@ -123,7 +124,7 @@ export class RemoteDesk {
   }
 
   /** The simulated price of a symbol in candles of an interval, oldest first, up to now. */
-  candles(symbolId: number, interval: '1m' | '5m' | '15m' | '1d'): Promise<Wire<CandlesView>> {
+  candles(symbolId: number, interval: CandleInterval): Promise<Wire<CandlesView>> {
     return this.http.get(`/v1/candles/${String(symbolId)}/${interval}`)
   }
 
