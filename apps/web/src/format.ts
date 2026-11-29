@@ -43,6 +43,35 @@ export function price(value: string | bigint | null | undefined, kind: Kind): st
   return fixed(number, 4, priceDecimals(kind))
 }
 
+/**
+ * A price the client chose, such as a take profit or a stop loss, with its kind's decimals also where they are zero,
+ * as the desk's prices beside it: "3,392.0", "159.750", "58,770".
+ */
+export function levelPrice(value: string | bigint | null | undefined, kind: Kind): string {
+  if (value === null || value === undefined) return '—'
+  return fixed(value, 4, priceDecimals(kind))
+}
+
+/**
+ * A price as a visitor types it, with or without thousands separators, and with no more decimals than its kind is
+ * shown with: "3,392.0" or "3392" for a stock. It is read digit by digit, never through a float. Null: not a price.
+ */
+export function typedLevel(text: string, kind: Kind): bigint | null {
+  const shown = priceDecimals(kind)
+  const plain = text.trim()
+  if (!/^\d{1,3}(?:,\d{3})*(?:\.\d*)?$|^\d+(?:\.\d*)?$/.test(plain)) return null
+  const typed = /^(\d{1,7})(?:\.(\d*))?$/.exec(plain.replaceAll(',', ''))
+  const decimals = typed?.[2] ?? ''
+  if (!typed || decimals.length > shown) return null
+  return BigInt(typed[1] ?? '0') * 10_000n + BigInt(decimals.padEnd(4, '0'))
+}
+
+/** What a field of a level is left with: what it reads, written as every price is. What it cannot read stays. */
+export function tidiedLevel(text: string, kind: Kind): string {
+  const value = typedLevel(text, kind)
+  return value === null ? text : levelPrice(value, kind)
+}
+
 /** Collateral, six decimals: "1,234.56". */
 export function usd(value: string | bigint | null | undefined, shown = 2): string {
   if (value === null || value === undefined) return '—'

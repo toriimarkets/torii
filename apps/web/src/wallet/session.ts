@@ -1,6 +1,7 @@
 import {
   CLOSE_REQUEST_TYPES,
   declarationText,
+  levelsTakenBackText,
   MARGIN_ADD_TYPES,
   PERMIT_TYPES,
   SESSION_TYPES,
@@ -264,6 +265,59 @@ export async function requestClose(
   const signature = await wallet.signTypedData(typed(second))
   const asked = await desk.requestClose({ request: second, signature })
   if (asked.status !== 'success') throw new Error(failed)
+}
+
+/** How long the request a position's take profit and stop loss hold lasts: a day, the most the desk takes. */
+const LEVELS_SECONDS = 86_400
+
+/**
+ * Sets a position's take profit, stop loss or both. The wallet itself signs a request to close the position for a day:
+ * a session key lasts an hour, and the levels are to outlast it. The desk holds the request and sends it when its
+ * reference price reaches either level; it then closes the whole position at its own price at that moment.
+ */
+export async function setLevels(
+  wallet: Wallet,
+  config: ConfigView,
+  symbolId: number,
+  levels: { readonly takeProfit: bigint | null; readonly stopLoss: bigint | null },
+): Promise<void> {
+  const trader = wallet.address
+  if (!trader) throw new Error('No wallet is connected.')
+  counter += 1n
+  const request = {
+    trader,
+    symbolId: BigInt(symbolId),
+    close: true,
+    nonce: BigInt(Date.now()) * 1_000n + counter,
+    deadline: BigInt(Math.floor(Date.now() / 1_000) + LEVELS_SECONDS),
+  }
+  const signature = await wallet.signTypedData({
+    domain: domainOf(config, 'settlement'),
+    types: CLOSE_REQUEST_TYPES,
+    primaryType: 'CloseRequest',
+    message: request,
+  })
+  await desk.setLevels({ request, signature, ...levels })
+}
+
+/**
+ * Takes a position's take profit and stop loss back. The session key signs if this tab has one, and the wallet if not:
+ * a personal message that names the request the levels hold, so that it takes back those and none set later.
+ */
+export async function takeBackLevels(
+  wallet: Wallet,
+  config: ConfigView,
+  symbolId: number,
+  nonce: bigint,
+): Promise<void> {
+  const account = wallet.address
+  if (!account) throw new Error('No wallet is connected.')
+  const message = levelsTakenBackText(account, BigInt(symbolId), nonce, config.chainId)
+  const session = loadSession(account)
+  const signature = session
+    ? await session.key.signMessage({ message })
+    : await wallet.signMessage(message)
+  await desk.takeBackLevels({ account, symbolId: BigInt(symbolId), nonce, signature })
 }
 
 export interface OrderInput {

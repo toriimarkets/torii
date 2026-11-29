@@ -15,6 +15,16 @@
   text-align: center;
 }
 
+/* While stocks are shut: when they open, and the pair that trades. Ink on the paper's well, no accent. */
+.notice-night {
+  color: var(--ink);
+  font-size: var(--text-s);
+}
+.notice-night a {
+  margin-left: var(--s2);
+  font-weight: 600;
+}
+
 /* What a visitor from the United States is told: in ink, on the page's paper, under a strong rule. */
 .notice-here {
   background: var(--paper);
@@ -49,6 +59,29 @@
   height: 21px;
 }
 
+/* The pages in their groups: a client's own, the desk's view of itself under a small label, and About. */
+.pages-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s3) var(--s6);
+}
+.pages-group {
+  display: grid;
+  gap: 2px;
+}
+.pages-group + .pages-group {
+  padding-left: var(--s5);
+  border-left: 1px solid var(--rule);
+}
+.pages-label {
+  font-size: var(--text-xs);
+}
+.start-here-link {
+  padding-bottom: 2px;
+  font-size: var(--text-s);
+  color: var(--ink-soft);
+}
 .pages {
   display: flex;
   flex-wrap: wrap;
@@ -168,10 +201,18 @@ main:focus {
   .pages {
     gap: var(--s4);
   }
+  .pages-nav {
+    gap: var(--s2) var(--s4);
+  }
+  .pages-group + .pages-group {
+    padding-left: var(--s3);
+  }
+  /* The clock has the row under the mark to itself: beside the wallet's button its label broke after "day". */
   .clock {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 2;
     justify-items: start;
+    justify-content: start;
   }
   .wallet {
     grid-column: 2;

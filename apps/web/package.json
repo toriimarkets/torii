@@ -17,6 +17,7 @@
     "@fontsource-variable/newsreader": "catalog:",
     "@fontsource-variable/schibsted-grotesk": "catalog:",
     "@tanstack/react-query": "catalog:",
+    "lightweight-charts": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "viem": "catalog:",

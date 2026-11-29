@@ -2,7 +2,7 @@ import { Engine } from '@desk/engine'
 import { DEFAULT_VIEW, MarketView } from '@desk/marketdata'
 import { APP_NAME, DEMO, INSTRUMENTS, STARTING_VALUES } from '@desk/params'
 import { atTheCapWei, GasWatch, type GasAccount, type GasKept } from '@desk/sdk'
-import type { SimEvent } from '@desk/sim'
+import type { Candles, SimEvent } from '@desk/sim'
 import { serveRpc } from '@desk/wire'
 import { AlertWatch, type AlertsKept } from '../alerts.ts'
 import { DeskApi } from '../api/desk-api.ts'
@@ -125,6 +125,7 @@ export async function startEngine(env: Env): Promise<() => Promise<void>> {
       gas: () => gas.latest,
       baseFee: () => gas.baseFeeWei,
       drills: () => simulator.call<{ atMs: number; event: SimEvent }[]>('sim.begun', []),
+      candles: (symbolId, interval) => simulator.call<Candles>('sim.candles', [symbolId, interval]),
       labels: {
         bots: new Set(bots.flatMap((address) => addressesOf(address))),
         // The team's wallets: the keys of the deployment, and whatever else is named.
@@ -208,7 +209,10 @@ export async function startEngine(env: Env): Promise<() => Promise<void>> {
       : {}),
   })
   logger.info('the engine is listening', { inside: inside.port, api: open.port })
+  // The take profits and stop losses: a request whose level the reference price reaches is sent, as its account would.
+  const stopLevels = api.watchLevels()
   return async () => {
+    stopLevels()
     engine.stop()
     stopAlerts?.()
     stopFeed()

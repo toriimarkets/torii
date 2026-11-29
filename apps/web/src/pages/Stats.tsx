@@ -43,7 +43,7 @@ export function Stats() {
           <p className="prose">Nothing was filled yet.</p>
         ) : (
           <div className="ledger-wrap">
-            <table className="ledger stacks">
+            <table className="ledger stacks heads-wrap">
               <thead>
                 <tr>
                   <th>Simulated day</th>

@@ -208,6 +208,26 @@ describe('a restart loses nothing', () => {
         await alice.account.signMessage({ message }),
         world.chain.scheduler.now(),
       )
+      // A position's take profit and stop loss, with the request to close its wallet signed: an engine that forgot them
+      // would never send it.
+      const levels = {
+        account: alice.address.toLowerCase(),
+        symbolId: TOYOTA,
+        isLong: true,
+        takeProfit: 40_000_000n,
+        stopLoss: 30_000_000n,
+        request: {
+          trader: alice.address,
+          symbolId: BigInt(TOYOTA),
+          close: true,
+          nonce: 7n,
+          deadline: BigInt(Math.floor(world.chain.scheduler.now() / 1_000) + 3_600),
+        },
+        signature: '0x0123' as const,
+        from: '203.0.113.70',
+        setAtMs: world.chain.scheduler.now(),
+      }
+      stack.engine.levels.set(levels)
       const before = {
         journal: stack.engine.books.journal.length,
         toyota: stack.engine.books.of(TOYOTA),
@@ -238,6 +258,7 @@ describe('a restart loses nothing', () => {
       ])
       expect(stack.engine.depositors.has(nobody)).toBe(false)
       expect(stack.engine.declarations.at(alice.address)).toBe(declaredAtMs)
+      expect(stack.engine.levels.of(alice.address, TOYOTA)).toEqual(levels)
       expect(stack.engine.declarations.at(bob.address)).toBeUndefined()
       expect(stack.engine.faucetHour.view(2)).toEqual(faucetHour)
       expect(stack.engine.faucetHour.take(limits)).toMatchObject({ ok: false, by: 'hour' })

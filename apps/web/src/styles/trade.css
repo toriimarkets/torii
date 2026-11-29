@@ -50,6 +50,10 @@
   background: var(--paper-well);
   border-left-color: var(--ink);
 }
+/* On the chosen row's tinted paper the faint ink falls short of 4.5 to 1: the code is in the soft ink there. */
+.symbol-row[aria-pressed='true'] .symbol-code {
+  color: var(--ink-soft);
+}
 .symbol-code {
   color: var(--ink-faint);
   font-size: var(--text-s);
@@ -128,9 +132,17 @@
   font-size: var(--text-s);
 }
 
+/*
+ * The two prices with what they are for between them. Whether that fits on one line depends on the board's own width,
+ * not the window's: beside the list and the ticket the board is narrow at many widths. Where it is too narrow, the two
+ * prices keep a half each and what they are for goes on a line under them.
+ */
+.board {
+  container: board / inline-size;
+}
 .two-way {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
   gap: var(--s4);
   margin-top: var(--s5);
@@ -138,7 +150,7 @@
   border-bottom: 1px solid var(--rule);
 }
 .two-way .big {
-  font-size: clamp(2.2rem, 4.6vw, 3.6rem);
+  font-size: clamp(2.2rem, 6.5cqi, 3.6rem);
   font-weight: 500;
   line-height: 1;
   /* Tabular figures stand a little apart at this size. Drawn together evenly, they keep their columns. */
@@ -155,6 +167,21 @@
 .two-way-mark {
   text-align: center;
   color: var(--ink-soft);
+}
+/* Each price keeps to its half: a column never grows with its figure, and the figure is sized to fit its half. */
+@container board (max-width: 699.98px) {
+  .two-way {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    row-gap: var(--s2);
+  }
+  .two-way .big {
+    font-size: clamp(1.5rem, 8cqi, 3.6rem);
+  }
+  .two-way-mark {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    text-align: left;
+  }
 }
 .right {
   text-align: right;
@@ -192,10 +219,12 @@
   font-size: 10.5px;
   fill: var(--ink-faint);
 }
+/* Bold, and 19 px at the least where it is in vermilion (`BandRuler`'s `boxWidth`): large text, for which vermilion on
+   paper, at 4.33 to 1, is dark enough. */
 .ruler-price {
   font-family: var(--font-text);
   font-size: 19px;
-  font-weight: 600;
+  font-weight: 700;
   fill: currentColor;
 }
 /* The price mark takes its colour from here: vermilion, or ink where another mark on the page has the vermilion. */
@@ -549,6 +578,14 @@ button.primary:disabled {
   border-style: dashed;
   border-color: var(--rule-strong);
 }
+/* While Start here is open, its button is the screen's one primary button: the ticket's is drawn in outline. */
+button.primary.second:not(:disabled) {
+  background: transparent;
+  color: var(--ink);
+}
+button.primary.second:hover:not(:disabled) {
+  background: var(--paper-well);
+}
 .ticket-note {
   min-height: 2.9em;
   color: var(--ink-soft);
@@ -604,20 +641,6 @@ button.primary:disabled {
   .board-head h1 {
     font-size: 1.9rem;
   }
-  /* The two prices side by side, and what they are for on a line of its own under them. */
-  /* Each price keeps to its half: a column never grows with its figure, and the figure is sized to fit a narrow phone. */
-  .two-way {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    row-gap: var(--s2);
-  }
-  .two-way .big {
-    font-size: clamp(1.5rem, 7.4vw, 2.4rem);
-  }
-  .two-way-mark {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    text-align: left;
-  }
   .board-state {
     justify-content: flex-start;
     text-align: left;
@@ -628,5 +651,310 @@ button.primary:disabled {
   .position {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+/* ------------------------------------------------------------------ the first trade, the chart, the levels */
+
+.trade-page {
+  display: block;
+}
+
+/* The four steps of a first trade: one tinted band across the page, under a hairline, with no card and no shadow. */
+.start-here {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s5) var(--s6);
+  background: var(--paper-well);
+  border-bottom: 1px solid var(--rule-strong);
+}
+.start-here-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s5);
+}
+.start-here-head h2 {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1;
+}
+.start-here-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font-size: var(--text-s);
+  color: var(--ink-soft);
+}
+.start-here-steps li {
+  counter-increment: step;
+  padding-top: var(--s1);
+  border-top: 2px solid var(--rule);
+}
+.start-here-steps li::before {
+  content: counter(step) '. ';
+}
+.start-here-steps li.done {
+  border-top-color: var(--ink-soft);
+}
+/* On the band's tinted paper the faint ink falls short of 4.5 to 1: labels and figures there are in the soft ink. */
+.start-here .label,
+.start-here .figures dt,
+.start-here .hint {
+  color: var(--ink-soft);
+}
+.start-here-steps li[aria-current='step'] {
+  color: var(--ink);
+  font-weight: 600;
+  border-top-color: var(--ink);
+}
+.start-here-skip {
+  margin-left: auto;
+  font-size: var(--text-s);
+  color: var(--ink-soft);
+}
+.start-here-body {
+  display: grid;
+  gap: var(--s3);
+  max-width: 44rem;
+}
+.start-here-lead {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-l);
+}
+.start-here-body button.primary {
+  justify-self: start;
+  min-width: 16rem;
+}
+.start-here-trade {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--s6);
+  max-width: 52rem;
+}
+.start-here-trade > .start-here-lead,
+.start-here-trade > .figures,
+.start-here-trade > .hint,
+.start-here-trade > button,
+.start-here-trade > .ticket-note {
+  grid-column: 1 / -1;
+}
+
+/* The spread between the two prices, and the line that says why it is wider than usual. */
+.two-way-spread {
+  margin: 2px 0;
+  font-size: var(--text-s);
+  white-space: nowrap;
+}
+.wider {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s3);
+  border-left: 2px solid var(--ink);
+  font-size: var(--text-s);
+}
+
+/*
+ * The chart and the prices by size: one above the other, and side by side where the board is wide enough for four
+ * columns of figures beside a chart. There the table's figures are a size smaller, and none of them wraps.
+ */
+.chart-and-quotes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+  align-items: start;
+  margin-top: var(--s5);
+}
+.chart-and-quotes .quotes {
+  margin-top: 0;
+}
+@media (min-width: 1680px) {
+  .chart-and-quotes {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+  .chart-and-quotes .quotes th,
+  .chart-and-quotes .quotes td {
+    padding-left: var(--s2);
+    white-space: nowrap;
+  }
+  .chart-and-quotes .quotes tbody td,
+  .chart-and-quotes .quotes tbody th {
+    font-size: var(--text-m);
+  }
+}
+.chart {
+  margin: 0;
+  min-width: 0;
+}
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+.chart-intervals {
+  display: flex;
+  gap: var(--s1);
+}
+.chart-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+.chart-box {
+  position: relative;
+  height: 280px;
+  border-bottom: 1px solid var(--rule);
+}
+.chart-state {
+  position: absolute;
+  top: var(--s2);
+  left: var(--s2);
+  z-index: 2;
+  margin: 0;
+  padding: 2px var(--s2);
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.chart figcaption {
+  margin-top: var(--s2);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+/* A price of the table is a button that puts its side and size on the ticket. */
+button.pick {
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+button.pick:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* A position's take profit and stop loss, under a hairline. */
+.levels {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.levels h3 {
+  margin: 0;
+}
+.levels-held {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s3);
+  margin: 0;
+}
+.levels-held dt {
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+}
+.levels-held dd {
+  margin: 0;
+  font-size: var(--text-l);
+}
+.levels-soon {
+  font-weight: 600;
+}
+.levels-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.levels-form {
+  display: grid;
+  gap: var(--s2);
+}
+.levels-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.levels-inputs label {
+  display: grid;
+  gap: 2px;
+}
+.levels-inputs input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s2);
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+  background: var(--paper);
+  font-size: var(--text-m);
+}
+
+/* The ticket's order type, and its optional levels. */
+.ticket-tabs {
+  display: flex;
+  gap: var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+.ticket-tab {
+  padding-bottom: var(--s1);
+  border-bottom: 1.5px solid var(--ink);
+  font-size: var(--text-s);
+  font-weight: 600;
+}
+.levels-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.levels-field legend {
+  padding: 0;
+  margin-bottom: var(--s1);
+}
+
+/* What a stock's ticket shows at night in place of its button. */
+.opens-at {
+  margin: 0;
+  padding: var(--s3);
+  border: 1.5px solid var(--ink);
+  text-align: center;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .start-here {
+    padding: var(--s4);
+  }
+  .start-here-trade {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .start-here-body button.primary {
+    justify-self: stretch;
+    min-width: 0;
+  }
+  .start-here-skip {
+    margin-left: 0;
+  }
+  .chart-box {
+    height: 220px;
+  }
+  .levels-held {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

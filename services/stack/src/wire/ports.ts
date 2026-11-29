@@ -1,5 +1,5 @@
 import type { BooksNow, Engine } from '@desk/engine'
-import { INSTRUMENTS, type ClockConfig } from '@desk/params'
+import { DEMO, INSTRUMENTS, type ClockConfig } from '@desk/params'
 import type { BreakSink, DeskRecords, ProviderBooks, Recon, ReconLatest } from '@desk/recon'
 import type { RelayApi, Relayer } from '@desk/relayer'
 import type {
@@ -20,9 +20,11 @@ import {
   type TxOutcome,
 } from '@desk/sdk'
 import {
+  CandleBook,
   DRILL_TEXT,
   drillEvents,
   DRILLS,
+  isCandleInterval,
   type DrillName,
   type DrillParams,
   type SimEvent,
@@ -171,7 +173,7 @@ export function deskNodeRequests(
 
 // ---------------------------------------------------------------------- the simulator
 
-/** What the simulator offers: the feed to all, trading to the engine, its records to the kernel and to reconciliation. */
+/** What the simulator offers: the feed to all, trading and the candles of a chart to the engine, its records to the kernel and to reconciliation. */
 export function simulatorRoutes(
   simulator: Simulator,
   scheduler: Scheduler,
@@ -180,10 +182,27 @@ export function simulatorRoutes(
   const venue = hedgeVenueOf(simulator)
   const view = hedgeViewOf(simulator)
   const books = providerBooksOf(simulator)
+  const candles = new CandleBook(simulator.market, clock)
   return {
     'feed.snapshot': {
       allow: only('engine', 'kernel', 'recon'),
       handle: () => snapshotOf(simulator, scheduler, clock),
+    },
+    // The simulated price in candles, up to a second before now, so that a chart shows no move before the desk can quote
+    // it: the engine serves it to the open API's charts. What a first answer lacks, as many days of the path for a day's
+    // candles, is worked out a day of the path at a time, and the simulator answers its feed in between.
+    'sim.candles': {
+      allow: only('engine'),
+      handle: async ([symbolId, interval]) => {
+        if (!INSTRUMENTS.some((one) => one.id === symbolId) || !isCandleInterval(interval)) {
+          throw new InvalidRequestError(
+            'candles are of a symbol the desk lists, in 1m, 5m, 15m or 1d',
+          )
+        }
+        const asOf = (): number => scheduler.now() - DEMO.candlesBehindMs
+        await candles.fill(symbolId as number, interval, asOf, () => scheduler.sleep(0))
+        return candles.candles(symbolId as number, interval, asOf())
+      },
     },
     ...expose('venue', venue, ['execute', 'orderOf', 'positions'], only('engine')),
     ...expose('view', view, ['record', 'accounts', 'maxBorrowFeeBps'], only('kernel')),

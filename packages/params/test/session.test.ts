@@ -6,6 +6,7 @@ import {
   dayStartMs,
   DEFAULT_SIM_DAY_SECONDS,
   INDEX_FX_PAUSE,
+  msIntoDayAtMinute,
   nextChangeMs,
   PRE_CLOSE_SECONDS,
   SESSION_PHASES,
@@ -186,5 +187,38 @@ describe('daySchedule and nextChangeMs', () => {
       changes.push((now - EPOCH) / 1_000)
     }
     expect(changes).toEqual([480, 600, 780, 1_080, 1_140, 1_620, 1_740, 1_770, 1_800])
+  })
+})
+
+describe('msIntoDayAtMinute', () => {
+  /** Simulated minutes after the morning open that the clock shows at a millisecond of day 0. */
+  const minutesAt = (ms: number, cfg: ClockConfig): number =>
+    Math.floor(clockAt(cfg.epochMs + ms, cfg).jstSeconds / 60) - 9 * 60
+
+  it('puts each simulated minute at the first millisecond the clock shows it, on days of any length', () => {
+    for (const daySeconds of [DEFAULT_SIM_DAY_SECONDS, 600, 3_600]) {
+      const cfg: ClockConfig = { epochMs: EPOCH, daySeconds }
+      let before = -1
+      for (let minute = 0; minute < 1_440; minute += 1) {
+        const ms = msIntoDayAtMinute(minute, cfg)
+        expect(ms).toBeGreaterThan(before)
+        expect(minutesAt(ms, cfg)).toBe(minute)
+        if (ms > 0) expect(minutesAt(ms - 1, cfg)).toBe(minute - 1)
+        before = ms
+      }
+      expect(msIntoDayAtMinute(1_440, cfg)).toBe(daySeconds * 1_000)
+    }
+  })
+
+  it('gives the phases their own speed: the lunch break begins eight minutes into a default day', () => {
+    expect(msIntoDayAtMinute(0, config)).toBe(0)
+    expect(msIntoDayAtMinute(150, config)).toBe(480_000)
+    expect(msIntoDayAtMinute(8 * 60, config)).toBe(1_140_000)
+  })
+
+  it('refuses a minute outside the day', () => {
+    for (const minute of [-1, 1_441, 1.5]) {
+      expect(() => msIntoDayAtMinute(minute, config)).toThrow(RangeError)
+    }
   })
 })

@@ -261,6 +261,29 @@ export function clockAt(nowMs: number, config: ClockConfig): ClockState {
   }
 }
 
+/**
+ * Where a moment of a simulated day lies in real time: the first millisecond after the day's start at which the
+ * simulated clock shows `minutes` simulated minutes after the day's morning open at 09:00. A day has 1,440 of them, and
+ * minute 1,440 is where the next day begins. The phases do not run at one speed, so equal simulated minutes are unequal
+ * stretches of real time: a minute of the morning session is longer than one of the late night.
+ * @throws {RangeError} for a minute that is not a whole number from 0 to 1,440.
+ */
+export function msIntoDayAtMinute(minutes: number, config: ClockConfig): number {
+  const dayMs = validate(config)
+  if (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > 1_440) {
+    throw new RangeError('a simulated day has 1,440 minutes')
+  }
+  const jstMinute = (SESSION_PHASES[0]?.jstStartMinute ?? 0) + minutes
+  for (const offsets of phaseOffsets(dayMs)) {
+    const { spec } = offsets
+    if (jstMinute >= spec.jstEndMinute) continue
+    const spanSeconds = (spec.jstEndMinute - spec.jstStartMinute) * 60
+    const intoSeconds = (jstMinute - spec.jstStartMinute) * 60
+    return offsets.start + Math.ceil((intoSeconds * (offsets.end - offsets.start)) / spanSeconds)
+  }
+  return dayMs
+}
+
 /** When simulated day `day` starts, in Unix milliseconds. */
 export function dayStartMs(day: number, config: ClockConfig): number {
   const dayMs = validate(config)

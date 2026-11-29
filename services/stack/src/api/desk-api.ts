@@ -1,5 +1,6 @@
 import {
   callerKey,
+  LEVELS_MOST_MS,
   WORKED_ALREADY,
   type Activity,
   type DayStats,
@@ -7,8 +8,11 @@ import {
   type FaucetLimits,
   type FaucetNo,
   type GroupTotal,
+  type HeldCloseRequest,
   type HistoryEntry,
   type Labels,
+  type LevelReached,
+  type LevelsKept,
   type OrderResult,
   type Taken,
   type TurnedAwayEntry,
@@ -58,6 +62,7 @@ import {
   hashSessionRevoke,
   hashWithdraw,
   InvalidRequestError,
+  levelsTakenBackDigest,
   accountPositionsFullDetail,
   addressPositionsFullDetail,
   positionsFullDetail,
@@ -80,7 +85,7 @@ import {
   type SignedQuote,
   type Terms,
 } from '@desk/sdk'
-import type { SimEvent } from '@desk/sim'
+import { isCandleInterval, type CandleInterval, type Candles, type SimEvent } from '@desk/sim'
 import { encodeAbiParameters, keccak256, zeroHash, type Address, type Hex } from 'viem'
 import {
   statusChainOf,
@@ -153,6 +158,8 @@ export interface ApiSources {
   readonly baseFee: () => bigint | null
   /** Every event added to the simulated market so far, with when: the log of the drills. */
   readonly drills: () => Promise<readonly { readonly atMs: number; readonly event: SimEvent }[]>
+  /** The simulated price of a symbol in candles, up to now: the simulator works them out from its price's path. */
+  readonly candles: (symbolId: number, interval: CandleInterval) => Promise<Candles>
   /** Which accounts are bots and which are the team's. Their activity is never in the public numbers. */
   readonly labels: Labels
   /**
@@ -300,6 +307,9 @@ const SESSION_BY_CODE =
 /** What it does instead of a request to close, its taking back or a margin top-up that it signed itself. */
 const SIGNED_BY_CODE =
   'Sign it with a session key of its own, registered on the settlement contract with gas of its own, or send it to the settlement contract itself'
+/** What it does instead of take profit and stop loss, whose request the relayer would send for it. */
+const LEVELS_BY_CODE =
+  'Send a request to close to the settlement contract itself when the price is where it wants it'
 /** What it does instead of a retirement of a session key that it signed itself. */
 const REVOCATION_BY_CODE =
   'Sign it with the session key itself, or retire the key with revokeSession on the settlement contract, with gas of its own'
@@ -425,6 +435,24 @@ function signedBy(digest: Hex, signature: Hex): Address | null {
     return null
   }
 }
+
+/**
+ * A position's levels as the account view shows them. None where the position stands on the other side than they were
+ * set for: they are about to be taken away.
+ */
+function levelsViewOf(levels: LevelsKept | undefined, isLong: boolean): LevelsView | null {
+  if (levels?.isLong !== isLong) return null
+  return {
+    takeProfit: levels.takeProfit,
+    stopLoss: levels.stopLoss,
+    expiresAtMs: Number(levels.request.deadline) * 1_000,
+    setAtMs: levels.setAtMs,
+    nonce: levels.request.nonce,
+  }
+}
+
+/** How long a level whose request could not be sent waits before it is sent again: what held it may have passed. */
+const LEVEL_SENT_AGAIN_MS = 10_000
 
 /** What the pages show of the chain besides the limits. */
 interface PageFacts {
@@ -699,6 +727,17 @@ export interface SymbolView {
   readonly bid: bigint | null
   readonly ask: bigint | null
   /**
+   * What widens the desk's spread now, each in per cent of the usual and at least 100: how much more the price moves
+   * than it usually does (`volPct`), the session of the simulated day (`sessionPct`), and an alert of the risk
+   * kernel's (`eventPct`). `pct` is the three multiplied, inside the desk's bound: 100 is the usual spread.
+   */
+  readonly spread: {
+    readonly pct: bigint
+    readonly volPct: bigint
+    readonly sessionPct: bigint
+    readonly eventPct: bigint
+  }
+  /**
    * The least margin the margin rule asks of a new position, in basis points of its notional, for a
    * long and for a short at the mark: the rate, and for a stock the band. A small position carries
    * more than this: see `leastMargin`.
@@ -777,6 +816,32 @@ export interface PositionView {
    * settlement contract, once a statement has been posted after that moment. Null: nothing asked.
    */
   readonly closeRequest: { readonly atMs: number; readonly withoutTheDeskFromMs: number } | null
+  /** The position's take profit and stop loss (`POST /v1/levels`). Null: none is set. */
+  readonly levels: LevelsView | null
+}
+
+/**
+ * A position's take profit and stop loss, as the desk holds them: the levels, and the close request they hold, which the
+ * account's own key signed. When the desk's reference price reaches either, the open API sends that request to the
+ * settlement contract, and the desk then closes the whole position at its own price at that moment, in the line of
+ * requests to close: not at the level itself.
+ */
+export interface LevelsView {
+  /** JPY x 1e4. Null: none. */
+  readonly takeProfit: bigint | null
+  readonly stopLoss: bigint | null
+  /** When the close request runs out, and the levels with it: Unix milliseconds. */
+  readonly expiresAtMs: number
+  readonly setAtMs: number
+  /** The close request's nonce: what takes the levels back names it. */
+  readonly nonce: bigint
+}
+
+/** What `POST /v1/levels/cancel` answers. */
+export interface LevelsTakenBackView {
+  readonly account: Address
+  readonly symbolId: number
+  readonly takenBack: true
 }
 
 export interface AccountView {
@@ -940,6 +1005,14 @@ export interface ReconView {
   readonly recent: readonly StatementLine[]
 }
 
+/**
+ * What `GET /v1/candles/:symbol/:interval` answers: the simulated price of a symbol in candles of 1, 5 or 15 simulated
+ * minutes or of a simulated day, oldest first, the last of them the one that is running. It is the price the simulated
+ * market moves along, worked out by the simulator from its path up to the time of the request and never past it. The
+ * desk's reference price is the median of its providers' quotes, which sit around it.
+ */
+export type CandlesView = Candles
+
 export interface DrillsView {
   /**
    * Every event of the simulated market that has begun, with when it was added, newest first.
@@ -1081,6 +1154,10 @@ export class DeskApi {
   >()
   /** When an account last opened in a symbol through the desk, by `account:symbol`: an order that opens, filled. */
   readonly #openedAt = new Map<string, number>()
+  /** The positions whose levels' request is on its way to the chain, by `account:symbol`: it is sent once. */
+  readonly #levelsSending = new Set<string>()
+  /** The positions whose levels' request could not be sent, with when it is tried again, by `account:symbol`. */
+  readonly #levelsAgainAtMs = new Map<string, number>()
   /**
    * When an account last had a request to close taken of a position it had opened within the time that counts, by
    * `account:symbol`.
@@ -1556,6 +1633,7 @@ export class DeskApi {
           mark,
           bid: engine.indicate(instrument.id, false, smallest),
           ask: engine.indicate(instrument.id, true, smallest),
+          spread: engine.spreadOf(instrument.id),
           minMarginBps: least,
           maxLeverageX100: least && {
             long: least.long > 0n ? leverageX100(BPS, least.long) : 0n,
@@ -2154,6 +2232,7 @@ export class DeskApi {
                 withoutTheDeskFromMs:
                   (position.closeRequestedAt + 2 * this.#s.clock.daySeconds) * 1_000,
               },
+        levels: levelsViewOf(this.#s.engine.levels.of(account, instrument.id), isLong),
       })
     }
     const taken = pending.amount > free ? free : pending.amount
@@ -2432,6 +2511,33 @@ export class DeskApi {
       })
       return { log: begun.reverse() }
     })
+  }
+
+  /**
+   * The simulated price of a symbol in candles (`CandlesView`), from the part of the address after `/v1/candles/`:
+   * the symbol's number and the interval, `3/5m`. It asks nothing of the node: the simulator works the candles out from
+   * its price's path, and what it answered is kept for a second, so that however many ask, the simulator is asked at
+   * most once a second for each symbol and interval.
+   * @throws {InvalidRequestError} for a symbol the desk does not list, and for an interval other than 1m, 5m, 15m and
+   * 1d.
+   */
+  candles(part: unknown): Promise<CandlesView> {
+    const [symbolText, interval, ...rest] = (typeof part === 'string' ? part : '').split('/')
+    const symbolId = /^\d{1,3}$/.test(symbolText ?? '') ? Number(symbolText) : Number.NaN
+    if (
+      rest.length > 0 ||
+      !isCandleInterval(interval) ||
+      !INSTRUMENTS.some((instrument) => instrument.id === symbolId)
+    ) {
+      return Promise.reject(
+        new InvalidRequestError(
+          'candles are asked as /v1/candles/<symbol>/<interval>, of a symbol the desk lists, in 1m, 5m, 15m or 1d',
+        ),
+      )
+    }
+    return this.#once(`candles:${String(symbolId)}:${interval}`, 1_000, () =>
+      this.#s.candles(symbolId, interval),
+    )
   }
 
   // ------------------------------------------------------------------ what the relayer sends for a client
@@ -3329,8 +3435,11 @@ export class DeskApi {
    * of the account stops it. A request sent again, one that has expired, one in a symbol where the account
    * holds no position, one where a request stands already, which would change nothing, and the taking back
    * of one where none stands are refused at no cost.
+   * @param held For a request the desk holds for a position's take profit or stop loss: whether the desk still holds
+   * it, asked in the position's turn, after any order of the position before it is done. A fill that opened or added to
+   * the position meanwhile took it away, and then nothing is sent.
    */
-  async requestClose(input: unknown, caller?: string): Promise<RelayResult> {
+  async requestClose(input: unknown, caller?: string, held?: () => boolean): Promise<RelayResult> {
     const body = fields(input)
     const given = fields(body.request)
     const trader = address(given.trader, 'request.trader')
@@ -3397,6 +3506,15 @@ export class DeskApi {
           ...asked,
         }
     return this.#s.engine.inTurnOf(trader, symbolId, async () => {
+      // A level's request first waits for every fill of the position on its way to be written down: the turn of an
+      // order ends when its fill is handed in, and a fill that opened or added to the position takes the levels away
+      // only once its receipt is read. Until then the old request would close the new position.
+      if (held !== undefined) await this.#s.engine.settledOf(trader, symbolId)
+      if (held !== undefined && !held()) {
+        throw new InvalidRequestError(
+          'the position’s levels were taken away meanwhile: a fill opened or added to it, or its owner took them back',
+        )
+      }
       // What costs nothing is asked first: a replay, a turn-away and the minute after five refusals, then the position
       // as the desk keeps it.
       this.#mustBeNew(once, caller)
@@ -3428,6 +3546,406 @@ export class DeskApi {
       }
       return result
     })
+  }
+
+  /**
+   * Sets a position's take profit and stop loss (`POST /v1/levels`), in place of any it had. They hold a request to
+   * close the position that the account's own key signed, for a day at the most: the wallet signs it, and never a
+   * session key, so that the levels outlast the session. When the desk's reference price reaches either level, the
+   * open API sends that request to the settlement contract, and the desk then closes the whole position at its own
+   * price at that moment, in the line of requests to close.
+   *
+   * A level of a long position is above the reference price for a take profit and below it for a stop loss, the other
+   * way round for a short, and inside the day's band. The position stands, no request to close stands for it, and the
+   * request has not been taken. Levels set again hold a request of a nonce no smaller than the one they replace.
+   * They are set for the position as it stands: they are judged once every fill of it on its way is written down, and
+   * they are not set if a fill opened or added to it before they are written down. A fill that does so later takes
+   * them away. What the desk keeps is judged first, with a read of the account where what is kept of it is old or was
+   * changed by something the desk sent, as for a request to close. Last the node is asked whether settlement has taken
+   * the request already and whether the account has code, whose requests the relayer never sends: two requests,
+   * counted against the caller. The levels are written down before they are answered.
+   * @param caller Who sends it, as the open API names its callers: what is sent for the levels counts against it.
+   * @throws {InvalidRequestError} if anything of the above does not hold.
+   */
+  async setLevels(input: unknown, caller?: string): Promise<LevelsView> {
+    const body = fields(input)
+    const given = fields(body.request)
+    const request: HeldCloseRequest = {
+      trader: address(given.trader, 'request.trader'),
+      symbolId: natural(given.symbolId, 'request.symbolId'),
+      close: bool(given.close, 'request.close'),
+      nonce: natural(given.nonce, 'request.nonce'),
+      deadline: natural(given.deadline, 'request.deadline'),
+    }
+    const signature = hex(body.signature, 'signature')
+    const levelOf = (value: unknown, name: string): bigint | null =>
+      value === null || value === undefined ? null : natural(value, name)
+    const takeProfit = levelOf(body.takeProfit, 'takeProfit')
+    const stopLoss = levelOf(body.stopLoss, 'stopLoss')
+    const { trader, symbolId } = request
+    const index = INSTRUMENTS.findIndex((one) => BigInt(one.id) === symbolId)
+    const instrument = INSTRUMENTS[index]
+    if (!instrument) throw new InvalidRequestError('request.symbolId is a symbol the desk lists')
+    if (takeProfit === null && stopLoss === null) {
+      throw new InvalidRequestError(
+        'a take profit, a stop loss or both are set: to take them back, POST /v1/levels/cancel',
+      )
+    }
+    if (!request.close) throw new InvalidRequestError('the request asks to close: close is true')
+    const nowMs = this.#s.scheduler.now()
+    const nowSeconds = BigInt(Math.floor(nowMs / 1_000))
+    const mostSeconds = BigInt(LEVELS_MOST_MS / 1_000)
+    if (
+      request.deadline <= nowSeconds + 60n ||
+      request.deadline > nowSeconds + mostSeconds + 600n
+    ) {
+      throw this.#keptRefusal(
+        'the close request that the levels hold runs out a day from now at the most, and a minute from now at the least',
+        caller,
+      )
+    }
+    const digest = hashCloseRequest(this.#s.domains.settlement, request)
+    if (signedBy(digest, signature)?.toLowerCase() !== trader.toLowerCase()) {
+      throw this.#keptRefusal(
+        'take profit and stop loss hold a close request that the account’s own key signed, and no session key',
+        caller,
+      )
+    }
+    this.#mustBeNew({ digest, deadline: request.deadline }, caller)
+    const { engine } = this.#s
+    // Levels set again hold a request signed later than the one they replace, by its nonce, which grows with time in
+    // the web app: an older request, even one that the chain never took, does not put somebody else's levels in place
+    // of the owner's, whatever the two requests' lengths. Asked first, at no cost, and again as they are written down.
+    const older = (): boolean => {
+      const held = engine.levels.of(trader, instrument.id)
+      return held !== undefined && request.nonce < held.request.nonce
+    }
+    const olderRefusal =
+      'levels set again hold a close request of a nonce no smaller than the one of the levels they replace'
+    if (older()) throw this.#keptRefusal(olderRefusal, caller)
+    // Set for the position as it stands: every fill of it on its way is written down first, and a fill that opens or
+    // adds to it from the read of the account on keeps them from being written down.
+    await engine.settledOf(trader, symbolId)
+    const watch = engine.levels.watch(trader, instrument.id)
+    try {
+      const levels = await this.#levelsOfThePosition(
+        { request, signature, takeProfit, stopLoss, index },
+        caller,
+      )
+      await this.#levelsMayHold(trader, { digest, deadline: request.deadline }, caller)
+      if (watch.opened()) {
+        throw new InvalidRequestError(
+          'a fill opened or added to the position while its levels were set: levels are set for a position as it stands. Set them again',
+        )
+      }
+      if (older()) throw this.#keptRefusal(olderRefusal, caller)
+      engine.levels.set({ ...levels, setAtMs: this.#s.scheduler.now() })
+      this.#levelsAgainAtMs.delete(`${levels.account}:${String(levels.symbolId)}`)
+      const view = levelsViewOf(levels, levels.isLong)
+      if (view === null) throw new Error('levels set for a side are shown for it')
+      return view
+    } finally {
+      watch.stop()
+    }
+  }
+
+  /**
+   * The levels as the position takes them, judged from what the desk keeps: the position stands and no request to
+   * close stands for it, and each level is on its side of the desk's price and inside the day's band.
+   * @throws {InvalidRequestError} if any of it does not hold.
+   */
+  async #levelsOfThePosition(
+    given: {
+      readonly request: HeldCloseRequest
+      readonly signature: Hex
+      readonly takeProfit: bigint | null
+      readonly stopLoss: bigint | null
+      readonly index: number
+    },
+    caller: string | undefined,
+  ): Promise<LevelsKept> {
+    const { request, signature, takeProfit, stopLoss, index } = given
+    const { trader, symbolId } = request
+    const instrument = INSTRUMENTS[index]
+    if (!instrument) throw new InvalidRequestError('request.symbolId is a symbol the desk lists')
+    // The position as a request to close finds it: the account is read again if what is kept of it is old or was
+    // changed by something the desk sent, as a fill is.
+    let facts: AccountFacts | undefined
+    try {
+      facts = this.#knows(trader) ? await this.#accounts.get(trader, caller, true) : NOTHING_KEPT
+    } catch {
+      facts = undefined
+    }
+    const position = facts?.positions[index]
+    if (position === undefined || position.size === 0n) {
+      throw this.#keptRefusal(
+        'there is no position in this symbol, as the desk last read the account',
+        caller,
+      )
+    }
+    if (position.closeRequestedAt !== 0) {
+      throw this.#keptRefusal(
+        'a request to close stands for this position already: the desk answers it',
+        caller,
+      )
+    }
+    const isLong = position.size > 0n
+    const mark = this.#s.engine.markOf(instrument.id).px
+    if (mark === null) {
+      throw this.#keptRefusal(
+        'the desk shows no price for this symbol now, and levels are set against its price',
+        caller,
+      )
+    }
+    const terms = await this.#s.limits.terms(symbolId)
+    const inBand = (level: bigint): boolean => level > terms.low && level < terms.high
+    const side = isLong ? 'long' : 'short'
+    if (
+      takeProfit !== null &&
+      (!inBand(takeProfit) || (isLong ? takeProfit <= mark : takeProfit >= mark))
+    ) {
+      throw this.#keptRefusal(
+        `the take profit of a ${side} position is ${isLong ? 'above' : 'below'} the reference price, and inside the day’s band`,
+        caller,
+      )
+    }
+    if (
+      stopLoss !== null &&
+      (!inBand(stopLoss) || (isLong ? stopLoss >= mark : stopLoss <= mark))
+    ) {
+      throw this.#keptRefusal(
+        `the stop loss of a ${side} position is ${isLong ? 'below' : 'above'} the reference price, and inside the day’s band`,
+        caller,
+      )
+    }
+    const levels: LevelsKept = {
+      account: trader.toLowerCase(),
+      symbolId: instrument.id,
+      isLong,
+      takeProfit,
+      stopLoss,
+      request,
+      signature,
+      ...(caller === undefined ? {} : { from: caller }),
+      setAtMs: this.#s.scheduler.now(),
+    }
+    return levels
+  }
+
+  /**
+   * Asks the node what levels must know before they hold a request, in the same moment: that settlement has not taken
+   * it, since a request taken already is in a transaction anybody reads and would set a stranger's levels, and that the
+   * account has no code, since the relayer never sends what such an account's own signature authorises. Two requests.
+   * They count against the caller, and against the share of the account that signed only when the levels are taken: a
+   * request that settlement has taken is a copy that anybody may post, and the account must not pay for it. A copy is
+   * noted, and the next is refused at no cost. In the caller's minute after five refusals nothing is asked.
+   * @throws {TurnedAwayError} if the caller is in its minute, or the node's budget has no room for them now.
+   * @throws {InvalidRequestError} if settlement has taken the request, or the account has code.
+   */
+  async #levelsMayHold(
+    trader: Address,
+    once: { readonly digest: Hex; readonly deadline: bigint },
+    caller: string | undefined,
+  ): Promise<void> {
+    const cooled = this.#awayFor(undefined, caller)
+    if (cooled) throw new TurnedAwayError(cooled)
+    const room = this.#node.room(NODE_COST.levels, {
+      trader,
+      caller,
+      kind: 'reduce',
+      stranger: false,
+      turnedAway: this.#callerAway(caller),
+    })
+    if (!room.ok) throw new TurnedAwayError(room.detail)
+    let used = false
+    let refused: Error | undefined
+    try {
+      ;[used] = await Promise.all([
+        this.#s.reader.once().settlementRequestUsed(once.digest),
+        this.#mustHaveNoCode(trader, caller, LEVELS_BY_CODE),
+      ])
+    } catch (error) {
+      refused =
+        error instanceof Error
+          ? error
+          : new Error('the node did not say whether the request was taken')
+    }
+    // Refused, it is its sender's alone.
+    room.done(NODE_COST.levels, refused === undefined && !used)
+    if (refused !== undefined) throw refused
+    if (used) {
+      this.#sent.note(once.digest, once.deadline)
+      throw this.#keptRefusal(
+        'the settlement contract has taken this close request already, and takes a request once',
+        caller,
+      )
+    }
+  }
+
+  /**
+   * Takes back a position's take profit and stop loss (`POST /v1/levels/cancel`). A key that signs for the account signs
+   * it as a personal message (`levelsTakenBackText`): its own, or a session key of it that the desk knows. It names the
+   * close request the levels hold by its nonce, so that it takes back those and none set later. It asks nothing of the
+   * node.
+   * @throws {InvalidRequestError} if no such key signed it, or the position's levels hold another request, or none.
+   */
+  takeBackLevels(input: unknown, caller?: string): LevelsTakenBackView {
+    const body = fields(input)
+    const account = address(body.account, 'account')
+    const symbolId = natural(body.symbolId, 'symbolId')
+    const nonce = natural(body.nonce, 'nonce')
+    const signature = hex(body.signature, 'signature')
+    const digest = levelsTakenBackDigest(account, symbolId, nonce, this.#s.deployment.chainId)
+    const signer = signedBy(digest, signature)
+    const { engine } = this.#s
+    if (signer === null || !engine.signsFor(account, signer)) {
+      throw this.#keptRefusal(
+        'levels are taken back by the account’s own key, or by a session key of it that the desk knows',
+        caller,
+      )
+    }
+    const held = engine.levels.of(account, Number(symbolId))
+    if (held?.request.nonce !== nonce) {
+      throw this.#keptRefusal(
+        'no take profit or stop loss of this position holds that close request',
+        caller,
+      )
+    }
+    engine.levels.drop(account, Number(symbolId), 'its owner took them back')
+    return { account, symbolId: Number(symbolId), takenBack: true }
+  }
+
+  /**
+   * Looks at every position's take profit and stop loss once every `everyMs`, and sends the request of each that the
+   * reference price has reached, until what this returns is called. The engine's process calls it once.
+   *
+   * A request is sent as its account would send it, through `requestClose`, with the network address that set the
+   * levels as its caller: it is held by everything a request to close is held by, its turn, the account's allowance
+   * and the budget of the desk's node among them, and it joins the risk kernel's line of requests by the second the
+   * chain takes it. One that cannot be sent for now is tried again ten seconds later. Levels go once their request is
+   * sent, once it can never be, once it runs out, and once the position stands no more, as the risk kernel last said.
+   */
+  watchLevels(everyMs = 1_000): () => void {
+    const { scheduler } = this.#s
+    let stopped = false
+    let timer: unknown
+    const look = (): void => {
+      if (stopped) return
+      scheduler.spawn(async () => {
+        try {
+          await this.#lookAtLevels()
+        } catch (error) {
+          this.#s.logger.error('the take profits and stop losses could not be looked at', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          if (!stopped) timer = scheduler.setTimeout(look, everyMs)
+        }
+      })
+    }
+    timer = scheduler.setTimeout(look, everyMs)
+    return () => {
+      stopped = true
+      scheduler.clearTimeout(timer)
+    }
+  }
+
+  async #lookAtLevels(): Promise<void> {
+    const { engine, scheduler } = this.#s
+    const { levels } = engine
+    if (levels.size === 0) return
+    const nowMs = scheduler.now()
+    const { expired, reached } = levels.look(
+      (symbolId) => engine.markOf(symbolId).px,
+      BigInt(Math.floor(nowMs / 1_000)),
+    )
+    for (const one of expired) {
+      levels.drop(one.account, one.symbolId, 'the close request they hold ran out')
+    }
+    // A position that the risk kernel no longer counts as standing, or on its way, was closed. What the kernel said
+    // may be a heartbeat old: levels set in the last seconds wait for the next.
+    const standing = this.#s.positions?.()?.keys
+    if (standing) {
+      const keys = new Set(standing)
+      for (const one of levels.all()) {
+        const key = `${one.account}:${String(one.symbolId)}`
+        const settled = nowMs - one.setAtMs > LEVEL_SENT_AGAIN_MS
+        if (settled && !keys.has(key) && !this.#levelsSending.has(key)) {
+          levels.drop(one.account, one.symbolId, 'the position was closed')
+        }
+      }
+    }
+    await Promise.all(
+      reached
+        .filter((one) => levels.of(one.levels.account, one.levels.symbolId) === one.levels)
+        .map((one) => this.#sendAtLevel(one, nowMs)),
+    )
+  }
+
+  /** Sends the request of a level that the reference price reached, once. */
+  async #sendAtLevel(reached: LevelReached, nowMs: number): Promise<void> {
+    const { levels, which, mark } = reached
+    const key = `${levels.account}:${String(levels.symbolId)}`
+    if (this.#levelsSending.has(key) || (this.#levelsAgainAtMs.get(key) ?? 0) > nowMs) return
+    this.#levelsSending.add(key)
+    const named = which === 'takeProfit' ? 'take profit' : 'stop loss'
+    const log = {
+      symbolId: levels.symbolId,
+      which,
+      level: String(levels[which]),
+      mark: String(mark),
+    }
+    try {
+      // As a client sends it: every whole number a decimal string.
+      const { request } = levels
+      const result = await this.requestClose(
+        {
+          request: {
+            trader: request.trader,
+            symbolId: String(request.symbolId),
+            close: request.close,
+            nonce: String(request.nonce),
+            deadline: String(request.deadline),
+          },
+          signature: levels.signature,
+        },
+        levels.from,
+        () => this.#s.engine.levels.of(levels.account, levels.symbolId) === levels,
+      )
+      this.#levelsAgainAtMs.delete(key)
+      // What goes is the levels whose request was sent: levels set again meanwhile hold another request, and stay.
+      if (result.status === 'success') {
+        this.#s.logger.info(`a position's ${named} was reached: its request to close was sent`, {
+          ...log,
+          txHash: result.txHash,
+        })
+        this.#s.engine.levels.dropIf(levels, `its ${named} was reached`)
+      } else {
+        this.#s.engine.levels.dropIf(
+          levels,
+          `its ${named} was reached, and the chain did not take its request to close`,
+        )
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      if (error instanceof InvalidRequestError) {
+        // What the desk keeps, or the contract's trial, says the request can never be taken: a request stands already,
+        // the position is gone, or the request was taken or ran out.
+        this.#s.engine.levels.dropIf(
+          levels,
+          `its ${named} was reached, and its request to close can never be taken: ${why}`,
+        )
+      } else {
+        // Held for now: its turn, an allowance, the node's budget, or the node itself. It is tried again.
+        this.#levelsAgainAtMs.set(key, nowMs + LEVEL_SENT_AGAIN_MS)
+        this.#s.logger.warn(`a position's ${named} was reached, and its request to close waits`, {
+          ...log,
+          why,
+        })
+      }
+    } finally {
+      this.#levelsSending.delete(key)
+    }
   }
 
   /**

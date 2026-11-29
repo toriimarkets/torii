@@ -411,7 +411,7 @@ function PositionBlock(props: {
   readonly onTrade: (symbolId: number) => void
 }) {
   const { position, symbol } = props
-  const [ref, wide] = useRulerSize<HTMLElement>()
+  const [ref, wide, boxWidth] = useRulerSize<HTMLElement>()
   const size = BigInt(position.size)
   // Null while the desk has no rate for the yen: there is no such price then, and nothing is said of it.
   const used = position.bankruptcyPrice === null ? null : BigInt(position.bankruptcyPrice)
@@ -499,6 +499,7 @@ function PositionBlock(props: {
         <BandRuler
           size={wide === 'full' ? 'compact' : wide}
           accent={props.accent}
+          boxWidth={boxWidth}
           kind={kind}
           low={low}
           high={high}

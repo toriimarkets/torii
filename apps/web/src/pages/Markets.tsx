@@ -2,6 +2,7 @@ import { BandRuler } from '../components/BandRuler.tsx'
 import { Page, Section } from '../components/Page.tsx'
 import { leverage, percent, price } from '../format.ts'
 import { nowOf } from '../now.ts'
+import { spreadText } from '../spread.ts'
 import { simTime } from '../time.ts'
 import type { ConfigView, SymbolsView, SymbolView, Wire } from '../types.ts'
 import { useRulerSize } from '../useRulerSize.ts'
@@ -130,15 +131,20 @@ export function Markets(props: {
         title="Every symbol"
         note="What a client can do now is the state the limits contract holds, narrowed by the session and by what the risk kernel sees."
       >
-        <table className="ledger stacks">
+        <table className="ledger stacks heads-wrap">
           <thead>
             <tr>
               <th>Symbol</th>
               <th>Now</th>
               <th>Stress level</th>
               <th className="r">Reference price</th>
-              <th className="r">Desk buys</th>
-              <th className="r">Desk sells</th>
+              <th className="r" title="What the desk buys at">
+                You sell at
+              </th>
+              <th className="r" title="What the desk sells at">
+                You buy at
+              </th>
+              <th className="r">Spread</th>
               <th className="r">Limit used</th>
               <th className="r">Most leverage, long</th>
               <th className="r">Short</th>
@@ -159,11 +165,14 @@ export function Markets(props: {
                   <td data-label="Reference price" className="r num">
                     {price(symbol.mark, symbol.kind)}
                   </td>
-                  <td data-label="Desk buys" className="r num">
+                  <td data-label="You sell at" className="r num">
                     {price(symbol.bid, symbol.kind)}
                   </td>
-                  <td data-label="Desk sells" className="r num">
+                  <td data-label="You buy at" className="r num">
                     {price(symbol.ask, symbol.kind)}
+                  </td>
+                  <td data-label="Spread" className="r num">
+                    {spreadText(symbol.bid, symbol.ask, symbol.kind)}
                   </td>
                   <td data-label="Limit used" className="r num">
                     {symbol.kind === 'stock'

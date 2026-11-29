@@ -17,6 +17,7 @@ import {
   useConnection,
   useConnectors,
   useDisconnect,
+  useSignMessage,
   useSignTypedData,
   WagmiProvider,
 } from 'wagmi'
@@ -26,9 +27,11 @@ import { walletFound } from './found.ts'
 /**
  * The wallet the visitor trades with.
  *
- * The site never holds a wallet's key. It asks the wallet for two signatures: one that
- * registers a session key, and one permit for a deposit. Everything else is signed by the
- * session key, which lives in this tab and nowhere else.
+ * The site never holds a wallet's key. It asks the wallet for few signatures: one that
+ * registers a session key, one permit for a deposit, and a request to close that a
+ * position's take profit and stop loss hold for a day. Everything else is signed by the
+ * session key, which lives in this tab and nowhere else: without one, the wallet signs the
+ * taking back of the levels, as a personal message.
  *
  * On a local chain there is a second kind of wallet: a key made in this tab, so that the
  * site can be tried on one's own machine without a wallet extension. It is offered on no
@@ -53,6 +56,8 @@ export interface Wallet {
   readonly connectLocal: () => void
   readonly disconnect: () => void
   readonly signTypedData: (data: TypedData) => Promise<Hex>
+  /** Signs a personal message (EIP-191). */
+  readonly signMessage: (message: string) => Promise<Hex>
   readonly connecting: boolean
 }
 
@@ -101,6 +106,7 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
   const { mutate: connect, isPending } = useConnect()
   const { mutate: disconnect } = useDisconnect()
   const { mutateAsync: signTypedDataAsync } = useSignTypedData()
+  const { mutateAsync: signMessageAsync } = useSignMessage()
   const [burner, setBurner] = useState<PrivateKeyAccount | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -133,6 +139,11 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       return signTypedDataAsync(data as Parameters<typeof signTypedDataAsync>[0])
     },
     [burner, signTypedDataAsync],
+  )
+  const signText = useCallback(
+    (message: string): Promise<Hex> =>
+      burner ? burner.signMessage({ message }) : signMessageAsync({ message }),
+    [burner, signMessageAsync],
   )
 
   const wallet = useMemo<Wallet>(() => {
@@ -171,9 +182,21 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
         disconnect()
       },
       signTypedData: sign,
+      signMessage: signText,
       connecting: isPending,
     }
-  }, [burner, connection.address, connectors, connect, disconnect, sign, isPending, found, problem])
+  }, [
+    burner,
+    connection.address,
+    connectors,
+    connect,
+    disconnect,
+    sign,
+    signText,
+    isPending,
+    found,
+    problem,
+  ])
 
   return <WalletContext.Provider value={wallet}>{children}</WalletContext.Provider>
 }

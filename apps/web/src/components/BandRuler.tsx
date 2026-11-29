@@ -41,6 +41,14 @@ export interface BandRulerProps {
    * Default: it is.
    */
   readonly accent?: boolean
+  /**
+   * The width of the box, in CSS pixels. The drawing is scaled to its box, so a figure is
+   * smaller than it is drawn where the box is narrower than the drawing: the price in
+   * vermilion is drawn large enough to be at least 19 px, bold, and so large text, which
+   * vermilion on paper is dark enough for. Undefined, or no width, as under a parent that is
+   * hidden: the box is taken as wide as the drawing.
+   */
+  readonly boxWidth?: number | undefined
 }
 
 /** The three boxes a ruler is drawn in. */
@@ -48,6 +56,8 @@ export type RulerSize = 'full' | 'compact' | 'small'
 
 const H = 168
 const RULE_Y = 92
+/** The size of the price's figure, in CSS pixels at the least where it is in vermilion. */
+const PRICE_SIZE = 19
 /** The length a tick is drawn at. Its height on the ruler is this, scaled. */
 const TICK = 24
 
@@ -56,6 +66,10 @@ export function BandRuler(props: BandRulerProps) {
   const size = props.size ?? 'full'
   const compact = size !== 'full'
   const W = size === 'full' ? 1000 : size === 'compact' ? 520 : 360
+  /** The size the price is drawn at, in the drawing's units: 19, or more where the box is narrower than the drawing. */
+  const shrunk =
+    props.boxWidth === undefined || props.boxWidth <= 0 ? 1 : Math.min(1, props.boxWidth / W)
+  const priceSize = props.accent === false ? PRICE_SIZE : PRICE_SIZE / shrunk
   /** Room on each side of the band: this is where a mark outside the band goes, with what it says. */
   const PAD = compact ? 92 : 132
   const X0 = PAD
@@ -85,7 +99,7 @@ export function BandRuler(props: BandRulerProps) {
    */
   const priceLabelShift = (): number => {
     if (!compact || live === null) return 0
-    const half = showPrice(price, kind).length * 5.6 + 2
+    const half = showPrice(price, kind).length * 5.6 * (priceSize / PRICE_SIZE) + 2
     return Math.min(Math.max(live.x, X0 + half), X1 - half) - live.x
   }
   const text = [
@@ -316,6 +330,7 @@ export function BandRuler(props: BandRulerProps) {
             y={RULE_Y - 48}
             className="ruler-price num"
             textAnchor="middle"
+            style={{ fontSize: priceSize }}
           >
             {showPrice(price, kind)}
           </text>

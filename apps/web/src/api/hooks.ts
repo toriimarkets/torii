@@ -43,6 +43,21 @@ export function useQuotes(symbolId: number, size: bigint | null) {
   })
 }
 
+/**
+ * The simulated price of a symbol in candles of an interval, up to now. A candle of a simulated minute is asked for
+ * again every two seconds, a longer one every five. A look costs the node nothing: the simulator works the candles out.
+ */
+export function useCandles(symbolId: number, interval: '1m' | '5m' | '15m' | '1d') {
+  return useQuery({
+    queryKey: ['candles', symbolId, interval],
+    queryFn: () => desk.candles(symbolId, interval),
+    refetchInterval: interval === '1m' ? 2_000 : 5_000,
+    placeholderData: (before, query) =>
+      // The candles of another symbol or interval are not a placeholder for these.
+      query?.queryKey[1] === symbolId && query.queryKey[2] === interval ? before : undefined,
+  })
+}
+
 /** The risk page: the worst case, the budgets and what uses them, the sources of each price. Every five seconds. */
 export function useRisk() {
   return useQuery({

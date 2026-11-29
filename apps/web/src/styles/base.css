@@ -53,6 +53,11 @@ a.onchain {
     'lnum' 1;
 }
 
+/* Words that stay on one line, such as a day and its number. */
+.nowrap {
+  white-space: nowrap;
+}
+
 /* A small label above a figure, set like the heading of a ledger column. */
 .label {
   font-size: var(--text-xs);

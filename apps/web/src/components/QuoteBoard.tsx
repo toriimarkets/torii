@@ -1,10 +1,11 @@
 import type { SignedQuote } from '@desk/sdk/client'
-import { percent, price, short, whole, type Kind } from '../format.ts'
+import { price, short, whole, type Kind } from '../format.ts'
+import { spreadText } from '../spread.ts'
 
 /**
- * The desk's two-way price: what it pays a client who sells and what a client who buys
- * pays, for each size it quotes. Every line is signed by the desk, and the page checks the
- * signature before it shows the line as signed.
+ * The desk's two-way price, from the client's side: what a client who sells gets and what a client who buys pays, for
+ * each size the desk quotes, with the spread between them. A price is a button: it puts its side and its size on the
+ * ticket. Every line is signed by the desk, and the page checks the signature before it shows the line as signed.
  */
 export function QuoteBoard(props: {
   readonly kind: Kind
@@ -14,21 +15,23 @@ export function QuoteBoard(props: {
   readonly deskSigner: string | null
   /** Whether every signature on the board was checked against the desk's signer. */
   readonly verified: boolean
+  /** Puts a side and a size on the ticket. */
+  readonly onPick: (pick: { readonly isBuy: boolean; readonly size: bigint }) => void
 }) {
   const { kind, quotes } = props
   return (
-    <section className="quotes" aria-label="Two-way quotes by size">
+    <section className="quotes" aria-label="Prices by size">
       <table>
         <thead>
           <tr>
             <th scope="col" className="label">
               Size
             </th>
-            <th scope="col" className="label right">
-              Desk buys at
+            <th scope="col" className="label right" title="What the desk buys at">
+              You sell at
             </th>
-            <th scope="col" className="label right">
-              Desk sells at
+            <th scope="col" className="label right" title="What the desk sells at">
+              You buy at
             </th>
             <th scope="col" className="label right">
               Spread
@@ -36,29 +39,55 @@ export function QuoteBoard(props: {
           </tr>
         </thead>
         <tbody>
-          {quotes.map(({ quote }) => {
-            const both = quote.bid > 0n && quote.ask > 0n
-            const spreadBps = both
-              ? ((quote.ask - quote.bid) * 20_000n) / (quote.ask + quote.bid)
-              : null
-            return (
-              <tr
-                key={quote.size.toString()}
-                aria-current={quote.size === props.size ? 'true' : undefined}
-              >
-                <th scope="row" className="num">
-                  {whole(quote.size)}
-                </th>
-                <td className="num right">
-                  {quote.bid > 0n ? price(quote.bid, kind) : 'no price'}
-                </td>
-                <td className="num right">
-                  {quote.ask > 0n ? price(quote.ask, kind) : 'no price'}
-                </td>
-                <td className="num right faint">{spreadBps === null ? '—' : percent(spreadBps)}</td>
-              </tr>
-            )
-          })}
+          {quotes.map(({ quote }) => (
+            <tr
+              key={quote.size.toString()}
+              aria-current={quote.size === props.size ? 'true' : undefined}
+            >
+              <th scope="row" className="num">
+                {whole(quote.size)}
+              </th>
+              <td className="num right">
+                {quote.bid > 0n ? (
+                  <button
+                    type="button"
+                    className="pick"
+                    aria-label={`Sell ${whole(quote.size)} at ${price(quote.bid, kind)}`}
+                    onClick={() => {
+                      props.onPick({ isBuy: false, size: quote.size })
+                    }}
+                  >
+                    {price(quote.bid, kind)}
+                  </button>
+                ) : (
+                  'no price'
+                )}
+              </td>
+              <td className="num right">
+                {quote.ask > 0n ? (
+                  <button
+                    type="button"
+                    className="pick"
+                    aria-label={`Buy ${whole(quote.size)} at ${price(quote.ask, kind)}`}
+                    onClick={() => {
+                      props.onPick({ isBuy: true, size: quote.size })
+                    }}
+                  >
+                    {price(quote.ask, kind)}
+                  </button>
+                ) : (
+                  'no price'
+                )}
+              </td>
+              <td className="num right faint">
+                {spreadText(
+                  quote.bid > 0n ? quote.bid : null,
+                  quote.ask > 0n ? quote.ask : null,
+                  kind,
+                )}
+              </td>
+            </tr>
+          ))}
           {quotes.length === 0 && (
             <tr>
               <td colSpan={4} className="faint">
@@ -68,6 +97,9 @@ export function QuoteBoard(props: {
           )}
         </tbody>
       </table>
+      <p className="quotes-foot">
+        Prices are quoted by the desk for each size. There is no order book.
+      </p>
       <p className="quotes-foot">
         <span className="label">SIM</span>{' '}
         {props.deskSigner && quotes.length > 0 ? (

@@ -175,7 +175,7 @@ export function Books(props: { readonly config: ConfigView; readonly symbols: Wi
         {view.recent.length === 0 ? (
           <p className="prose">None yet.</p>
         ) : (
-          <table className="ledger stacks">
+          <table className="ledger stacks heads-wrap">
             <thead>
               <tr>
                 <th>Simulated day</th>

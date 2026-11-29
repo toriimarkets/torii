@@ -59,6 +59,8 @@ export const NODE_COST = {
   session: 6,
   /** The trader's code, asked before the relayer sends what the trader's own signature authorises. */
   code: 1,
+  /** Levels set for a position: whether settlement has taken the request they hold, and the account's code. */
+  levels: 2,
   relayRefused: 1,
   faucet: 6,
   account: 1,

@@ -386,4 +386,10 @@ export const DEMO = {
    * are one hour of real time.
    */
   heartbeatTimeoutSimDays: 2,
+  /**
+   * A chart's candles end this long before the time of the request. The simulator's price is the market itself, and
+   * the desk's price follows it by the time its feed and its providers' answers take: a chart that showed the market
+   * first would show a move before the desk can quote it.
+   */
+  candlesBehindMs: 1_000,
 } as const

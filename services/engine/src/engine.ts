@@ -87,6 +87,7 @@ import { zeroAddress, zeroHash, type Address, type Hex } from 'viem'
 import type { PrivateKeyAccount } from 'viem/accounts'
 import { Books } from './books.ts'
 import { Declarations, type DeclarationKept } from './declarations.ts'
+import { Levels, type LevelsKept } from './levels.ts'
 import { Depositors, type DepositorKept } from './depositors.ts'
 import { Financing } from './financing.ts'
 import { History, type ActivityRecord, type HistoryEntry } from './history.ts'
@@ -390,6 +391,11 @@ export class Engine implements ForcedExecutor {
    * takes the first opening of an account after its declaration. Kept through a restart.
    */
   readonly declarations: Declarations
+  /**
+   * The take profits and stop losses of positions, each holding a close request its account's own key signed. The open
+   * API sends one when the reference price reaches its level. Kept through a restart.
+   */
+  readonly levels: Levels
   /** What the desk holds for itself, lot by lot. */
   readonly inventory = new InventoryLedger()
   readonly scores = new ClientScores()
@@ -530,6 +536,17 @@ export class Engine implements ForcedExecutor {
     for (const record of this.#sessionLog.read()) this.#takeSession(record)
     this.depositors = new Depositors(store.journal<DepositorKept>('depositors'))
     this.declarations = new Declarations(store.journal<DeclarationKept>('declarations'))
+    this.levels = new Levels(store.slot<Readonly<Record<string, LevelsKept>>>('levels'))
+    // Every change of a position reaches the history: a fill that opens or adds takes the position's levels away.
+    this.history.on((entry) => {
+      this.levels.heard(entry)
+    })
+    this.levels.onDropped((levels, why) => {
+      options.logger.info('the take profit and stop loss of a position were taken away', {
+        symbolId: levels.symbolId,
+        why,
+      })
+    })
     this.#log = new EngineLog(store.segments('engine'), store.slot('engine-state'))
     // The executions of the last days first: they are older than what the state was written down with.
     this.#log.earlierExecutions((record, commissionPx) => {
@@ -3137,6 +3154,16 @@ export class Engine implements ForcedExecutor {
     const gainPx = (isLong ? mark - entryPx : entryPx - mark) * size
     if (gainPx <= 0n) return 0n
     return (usdOf(gainPx, fx) * 101n) / 100n
+  }
+
+  /**
+   * Resolves once no fill of a position that the engine sent is on its way: each is in a block,
+   * or known to have failed. What the chain took of one is written down first, in the client's
+   * history and in whatever listens to it, such as the levels: a fill's receipt writes it down
+   * before whoever waits here goes on.
+   */
+  async settledOf(account: Address, symbolId: bigint): Promise<void> {
+    await this.#settled(account, symbolId)
   }
 
   /**

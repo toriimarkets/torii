@@ -10,20 +10,30 @@ const sizeFor = (width: number): RulerSize =>
  * their own size on a wide screen and on a phone alike.
  *
  * The first value is a ref for the element the ruler sits in. Its width is taken when the
- * element is put on the page, before anything is painted, and followed from then on.
+ * element is put on the page, before anything is painted, and followed from then on: the
+ * third value, in CSS pixels, which the ruler draws its vermilion figure by.
  */
-export function useRulerSize<T extends HTMLElement>(): [RefCallback<T>, RulerSize] {
+export function useRulerSize<T extends HTMLElement>(): [
+  RefCallback<T>,
+  RulerSize,
+  number | undefined,
+] {
   const [size, setSize] = useState<RulerSize>('full')
+  const [width, setWidth] = useState<number>()
   const ref = useCallback((element: T | null) => {
     if (!element) return
-    setSize(sizeFor(element.getBoundingClientRect().width))
+    const take = (seen: number): void => {
+      setSize(sizeFor(seen))
+      setWidth(seen)
+    }
+    take(element.getBoundingClientRect().width)
     const watch = new ResizeObserver(([entry]) => {
-      if (entry) setSize(sizeFor(entry.contentRect.width))
+      if (entry) take(entry.contentRect.width)
     })
     watch.observe(element)
     return () => {
       watch.disconnect()
     }
   }, [])
-  return [ref, size]
+  return [ref, size, width]
 }

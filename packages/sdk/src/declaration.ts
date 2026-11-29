@@ -26,3 +26,35 @@ export function declarationText(account: Address, chainId: number): string {
 export function declarationDigest(account: Address, chainId: number): Hex {
   return hashMessage(declarationText(account, chainId))
 }
+
+/**
+ * The message a key of the account signs to take back a position's take profit and stop loss, as a personal message
+ * (EIP-191): the account's own key, or a session key of it that the desk knows. It names the close request that the
+ * levels hold by its nonce, so that it takes back those levels and none set later, and it is no order and no request
+ * to close: no contract is ever shown it.
+ */
+export function levelsTakenBackText(
+  account: Address,
+  symbolId: bigint,
+  nonce: bigint,
+  chainId: number,
+): string {
+  return [
+    `${APP_NAME}, a testnet simulation`,
+    'Take back the take profit and the stop loss of a position.',
+    `Account: ${getAddress(account)}`,
+    `Symbol: ${String(symbolId)}`,
+    `Close request: ${String(nonce)}`,
+    `Chain: ${String(chainId)}`,
+  ].join('\n')
+}
+
+/** What a key signs to take back a position's levels: the digest of the personal message. */
+export function levelsTakenBackDigest(
+  account: Address,
+  symbolId: bigint,
+  nonce: bigint,
+  chainId: number,
+): Hex {
+  return hashMessage(levelsTakenBackText(account, symbolId, nonce, chainId))
+}

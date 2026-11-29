@@ -38,6 +38,9 @@ catalog:
   # The two typefaces, as files of our own: no request to a font service.
   '@fontsource-variable/newsreader': 5.3.0
   '@fontsource-variable/schibsted-grotesk': 5.3.0
+  # The chart of the Trade page, bundled into the site: no request to anybody. Apache-2.0; its notice asks for the
+  # attribution that the chart's caption gives.
+  lightweight-charts: 5.3.0
 
 # No dependency runs an install script. esbuild (used by tsx and vitest) works without its script.
 allowBuilds:

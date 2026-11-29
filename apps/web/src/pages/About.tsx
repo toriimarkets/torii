@@ -91,12 +91,13 @@ export function About(props: { readonly config: ConfigView }) {
               visitor&apos;s network address in a few places: in a log line when an address is
               turned away or the faucet warns, in log files deleted seven days after the day they
               are written; beside a position, while it stays open, to apply the limit on positions
-              for each address; and the addresses turned away, given test tokens or registering a
-              session key, for up to a day and then until the next such entry is written. The
-              host&apos;s daily backups of the services&apos; disks keep these up to five days
-              longer. The open API also keeps addresses in memory for its rate limits, until the
-              service restarts. No address is sent anywhere to be looked up. The hosts of this site
-              and of the open API keep their own logs under their own terms.
+              for each address; with a position&apos;s take profit and stop loss, while they stand,
+              to count what is sent for them; and the addresses turned away, given test tokens or
+              registering a session key, for up to a day and then until the next such entry is
+              written. The host&apos;s daily backups of the services&apos; disks keep these up to
+              five days longer. The open API also keeps addresses in memory for its rate limits,
+              until the service restarts. No address is sent anywhere to be looked up. The hosts of
+              this site and of the open API keep their own logs under their own terms.
             </p>
           </div>
         </Section>

@@ -1,5 +1,5 @@
 import { localAccount } from '@desk/localchain'
-import { APP_NAME, INSTRUMENTS, SESSION_PHASES, STARTING_VALUES, USD_JPY } from '@desk/params'
+import { APP_NAME, DEMO, INSTRUMENTS, SESSION_PHASES, STARTING_VALUES, USD_JPY } from '@desk/params'
 import {
   hashOrder,
   hashPermit,
@@ -152,6 +152,9 @@ describe('the open API', () => {
     expect(toyota.maxLeverageX100?.long).toBeLessThan(900n)
     const fx = view.symbols.find((symbol) => symbol.id === FX)
     expect(fx?.maxLeverageX100?.long).toBe(2_500n)
+    // What widens each spread, as the engine prices it: in the morning session and on no alert, nothing does.
+    expect(toyota.spread).toEqual(world.stack.engine.spreadOf(TOYOTA))
+    expect(toyota.spread).toMatchObject({ sessionPct: 100n, eventPct: 100n })
   })
 
   it('signs every quote with the desk key, for the sizes it quotes and for the size asked for', async () => {
@@ -483,6 +486,12 @@ describe('the open API', () => {
         404,
       )
       expect((await fetch(url('/health'))).status).toBe(200)
+      // A chart asks for candles by the symbol and the interval in the address.
+      const candles = await fetch(url(`/v1/candles/${String(TOYOTA)}/15m`))
+      expect(candles.status).toBe(200)
+      const drawn = (await candles.json()) as { candles: { open: string; startMs: number }[] }
+      expect(drawn.candles[0]?.open).toMatch(/^\d+$/)
+      expect((await fetch(url('/v1/candles/3/2m'))).status).toBe(400)
     })
 
     it('answers 400, not 500, to what could never be sent to a contract', async () => {
@@ -726,6 +735,41 @@ describe('the open API', () => {
       { ...over, fromMs: now + 60_000, toMs: now + 80_000 },
       { ...over, fromMs: world.at(0, 0), toMs: now },
     ])
+  })
+
+  it('draws the simulated price in candles up to a second before now, as the simulator has it, and asks nothing of the node', async () => {
+    /** Every request to the node that the desk made: its services, and the open API. Not the test's own. */
+    const asked = (): number => {
+      let sum = 0
+      for (const [who, methods] of world.chain.rpcCounts) {
+        if (who === 'test' || who === 'clients') continue
+        for (const count of methods.values()) sum += count
+      }
+      return sum
+    }
+    const before = asked()
+    // A chart shows no move before the desk can quote it: the candles end a second before now.
+    const asOf = world.chain.scheduler.now() - DEMO.candlesBehindMs
+    const { market } = world.stack.simulator
+    for (const interval of ['1m', '5m', '15m', '1d'] as const) {
+      const view = await api.candles(`${String(TOYOTA)}/${interval}`)
+      expect(view.symbolId).toBe(TOYOTA)
+      expect(view.interval).toBe(interval)
+      expect(view.asOfMs).toBe(asOf)
+      expect(view.candles.length).toBeGreaterThan(0)
+      // The last ends at the price of that instant, and nothing begins after it.
+      expect(view.candles.at(-1)?.close).toBe(market.priceAt(TOYOTA, asOf))
+      for (const candle of view.candles) expect(candle.startMs).toBeLessThanOrEqual(asOf)
+      expect(view.day.base).toBe(market.dayOf(TOYOTA, view.day.day).basePx)
+    }
+    // Asked again within the second, the answer is the one kept: the simulator is asked once a second at the most.
+    expect(await api.candles(`${String(TOYOTA)}/5m`)).toBe(
+      await api.candles(`${String(TOYOTA)}/5m`),
+    )
+    for (const part of ['3/2m', '99/5m', '3/5m/more', 'x/1d', '']) {
+      await expect(api.candles(part)).rejects.toThrow(InvalidRequestError)
+    }
+    expect(asked()).toBe(before)
   })
 
   it('tells the operator of a source that has the faucet pay more than fifty addresses in a day, and names no source', async () => {

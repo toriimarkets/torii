@@ -1,7 +1,7 @@
 import type { Labels } from '@desk/engine'
-import { INSTRUMENTS } from '@desk/params'
+import { DEMO, INSTRUMENTS } from '@desk/params'
 import { DeskReader, LimitsView } from '@desk/sdk'
-import { LPS } from '@desk/sim'
+import { CandleBook, LPS, type Simulator } from '@desk/sim'
 import type { Stack } from '../stack.ts'
 import { DeskApi, type DeskApiOptions } from './desk-api.ts'
 
@@ -25,6 +25,15 @@ export function apiOf(
     scheduler,
     clock,
   )
+  // One book of candles for each start of the simulator, as its process has: a simulator that starts again keeps none.
+  const candleBooks = new WeakMap<Simulator, CandleBook>()
+  const candleBookOf = (simulator: Simulator): CandleBook => {
+    const kept = candleBooks.get(simulator)
+    if (kept) return kept
+    const book = new CandleBook(simulator.market, clock)
+    candleBooks.set(simulator, book)
+    return book
+  }
   return new DeskApi(
     {
       deployment: chain.deployment,
@@ -59,6 +68,16 @@ export function apiOf(
       gas: () => stack.gas.latest,
       baseFee: () => stack.gas.baseFeeWei,
       drills: () => Promise.resolve(stack.simulator.begun),
+      candles: (symbolId, interval) =>
+        stack.up('simulator')
+          ? Promise.resolve(
+              candleBookOf(stack.simulator).candles(
+                symbolId,
+                interval,
+                scheduler.now() - DEMO.candlesBehindMs,
+              ),
+            )
+          : Promise.reject(new Error('the simulator cannot be reached')),
       labels,
       nodeRequests: () => Promise.resolve(stack.nodeRequests()),
       clock,

@@ -3,6 +3,7 @@ import { useConfig, useHere, useSymbols } from './api/hooks.ts'
 import { Guard } from './components/Guard.tsx'
 import { PAGES, Shell, type PageId } from './components/Shell.tsx'
 import { APP_NAME, SITE_TITLE } from './name.ts'
+import { minutesToOpen, stocksShut } from './opens.ts'
 import { About } from './pages/About.tsx'
 import { Books } from './pages/Books.tsx'
 import { Drills } from './pages/Drills.tsx'
@@ -12,6 +13,26 @@ import { Risk } from './pages/Risk.tsx'
 import { Stats } from './pages/Stats.tsx'
 import { Trade } from './pages/Trade.tsx'
 import { useWallet } from './wallet/wallet.tsx'
+
+/** Where this browser keeps whether the four steps of a first trade were done or skipped. */
+const START_HERE_SLOT = 'desk.start-here'
+
+/** Whether the four steps are to be shown when the site opens: on a first visit, until they are done or skipped. */
+function firstVisit(): boolean {
+  try {
+    return localStorage.getItem(START_HERE_SLOT) === null
+  } catch {
+    return true
+  }
+}
+
+function rememberStartHere(how: 'done' | 'skipped'): void {
+  try {
+    localStorage.setItem(START_HERE_SLOT, how)
+  } catch {
+    // A browser that keeps nothing shows the steps again on the next visit.
+  }
+}
 
 const pageOf = (hash: string): PageId => {
   const id = hash.replace(/^#/, '')
@@ -26,6 +47,8 @@ export function App() {
   const [page, setPage] = useState<PageId>(() => pageOf(window.location.hash))
   // The symbol on the Trade page. It is kept here so that another page can send the visitor there with one chosen.
   const [chosen, setChosen] = useState(3)
+  // The four steps of a first trade: shown on a first visit, and again from the masthead's link.
+  const [startHere, setStartHere] = useState(firstVisit)
   useEffect(() => {
     const onHash = (): void => {
       setPage(pageOf(window.location.hash))
@@ -57,6 +80,20 @@ export function App() {
       clock={symbols.data}
       localChain={localChain}
       notHere={here.data?.opens === false}
+      stocksOpenIn={
+        config.data && symbols.data && stocksShut(symbols.data.phase)
+          ? minutesToOpen(config.data, symbols.data.timeMs)
+          : null
+      }
+      onTradeFx={() => {
+        setChosen(1)
+        setPage('trade')
+      }}
+      onStartHere={() => {
+        setStartHere(true)
+        setPage('trade')
+        window.location.hash = 'trade'
+      }}
     >
       {!config.data || !symbols.data ? (
         <p className="empty" role="status">
@@ -72,6 +109,14 @@ export function App() {
               symbols={symbols.data}
               chosen={chosen}
               onChoose={setChosen}
+              startHere={startHere}
+              onStartHereClose={(done) => {
+                rememberStartHere(done ? 'done' : 'skipped')
+                setStartHere(false)
+              }}
+              onPortfolio={() => {
+                window.location.hash = 'portfolio'
+              }}
             />
           ) : page === 'portfolio' ? (
             <Portfolio

@@ -12,11 +12,14 @@ import type { Address, Hex, TypedDataDomain } from 'viem'
 import type { DeskStatus } from '../status.ts'
 import type {
   AccountView,
+  CandlesView,
   DeclarationView,
   DeskApi,
   DrillsView,
   FaucetView,
   HereView,
+  LevelsTakenBackView,
+  LevelsView,
   ReconView,
   RelayResult,
   RiskView,
@@ -30,12 +33,16 @@ import type {
 export type { FillReport, HistoryEntry, OrderResult } from '@desk/engine'
 export type { Break, DailyReport, StatementLine } from '@desk/recon'
 export type { DeskStatus } from '../status.ts'
+export type { CandleInterval } from '@desk/sim'
 export type {
   AccountView,
+  CandlesView,
   DeclarationView,
   DrillsView,
   FaucetView,
   HereView,
+  LevelsTakenBackView,
+  LevelsView,
   PositionView,
   ReconView,
   RelayResult,
@@ -113,6 +120,11 @@ export class RemoteDesk {
 
   drills(): Promise<Wire<DrillsView>> {
     return this.http.get('/v1/drills')
+  }
+
+  /** The simulated price of a symbol in candles of an interval, oldest first, up to now. */
+  candles(symbolId: number, interval: '1m' | '5m' | '15m' | '1d'): Promise<Wire<CandlesView>> {
+    return this.http.get(`/v1/candles/${String(symbolId)}/${interval}`)
   }
 
   account(address: Address): Promise<Wire<AccountView>> {
@@ -214,6 +226,29 @@ export class RemoteDesk {
     signature: Hex
   }): Promise<RelayResult> {
     return this.http.post('/v1/close-requests', body)
+  }
+
+  /**
+   * Sets a position's take profit and stop loss. They hold a request to close the position that the wallet itself
+   * signed, for a day at the most: the desk sends it when its reference price reaches either level.
+   */
+  setLevels(body: {
+    request: { trader: Address; symbolId: bigint; close: boolean; nonce: bigint; deadline: bigint }
+    signature: Hex
+    takeProfit: bigint | null
+    stopLoss: bigint | null
+  }): Promise<Wire<LevelsView>> {
+    return this.http.post('/v1/levels', body)
+  }
+
+  /** Takes a position's levels back, signed by a key of the account as a personal message (`levelsTakenBackText`). */
+  takeBackLevels(body: {
+    account: Address
+    symbolId: bigint
+    nonce: bigint
+    signature: Hex
+  }): Promise<Wire<LevelsTakenBackView>> {
+    return this.http.post('/v1/levels/cancel', body)
   }
 
   requestWithdraw(body: {

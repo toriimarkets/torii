@@ -188,6 +188,7 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
     '/v1/faucet': { kind: 'read', handle: () => api.faucetView() },
     '/v1/here': { kind: 'read', handle: (_input, _part, _who, where) => api.here(where) },
     '/v1/accounts/': { kind: 'read', handle: (_input, part, who) => api.account(part, who) },
+    '/v1/candles/': { kind: 'read', handle: (_input, part) => api.candles(part) },
   }
   const posts: Record<string, { kind: Kind; handle: Handler }> = {
     '/v1/quotes': { kind: 'quote', handle: (input) => api.quotes(input) },
@@ -210,6 +211,11 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
     '/v1/close-requests': {
       kind: 'relay',
       handle: (input, _part, who) => api.requestClose(input, who),
+    },
+    '/v1/levels': { kind: 'relay', handle: (input, _part, who) => api.setLevels(input, who) },
+    '/v1/levels/cancel': {
+      kind: 'relay',
+      handle: (input, _part, who) => api.takeBackLevels(input, who),
     },
     '/v1/withdrawals': {
       kind: 'relay',
@@ -255,6 +261,9 @@ export async function serveApi(options: ApiServerOptions): Promise<ApiServer> {
       if (!route && path.startsWith('/v1/accounts/')) {
         route = gets['/v1/accounts/']
         rawPart = path.slice('/v1/accounts/'.length)
+      } else if (!route && path.startsWith('/v1/candles/')) {
+        route = gets['/v1/candles/']
+        rawPart = path.slice('/v1/candles/'.length)
       }
     } else if (request.method === 'POST') {
       route = Object.hasOwn(posts, path) ? posts[path] : undefined

@@ -136,8 +136,15 @@
 .ledger .line {
   display: block;
 }
-.ledger .nowrap {
-  white-space: nowrap;
+/* A ledger of many columns lets its headings break, and closes up its columns, so that it fits a window of middling width. */
+.ledger.heads-wrap th {
+  white-space: normal;
+}
+@media (max-width: 1100px) {
+  .ledger.heads-wrap th,
+  .ledger.heads-wrap td {
+    padding-right: var(--s3);
+  }
 }
 /* A row under the pointer is toned, as a ruler laid on a ledger. Not where there is no pointer. */
 @media (hover: hover) {
@@ -338,14 +345,15 @@
   background: var(--vermilion);
   transition: left 900ms linear;
 }
+/* Text in vermilion is 19 px and bold: large text, for which vermilion on paper, at 4.33 to 1, is dark enough. */
 .strip-now-label {
   position: absolute;
-  top: -24px;
+  top: -28px;
   left: 50%;
   transform: translateX(-50%);
   color: var(--vermilion);
-  font-size: var(--text-m);
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
   line-height: 1;
   white-space: nowrap;
 }
@@ -418,7 +426,8 @@
 }
 .mark-now {
   color: var(--vermilion);
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
 }
 
 .two-columns {

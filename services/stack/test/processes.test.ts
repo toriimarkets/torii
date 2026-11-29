@@ -243,6 +243,11 @@ describe('the desk as five processes', () => {
     expect(await operator.call('sim.log', [])).toEqual([])
     const trade = await operator.call('venue.positions', []).catch((error: unknown) => error)
     expect((trade as RefusedError).status).toBe(403)
+    // The candles of a chart are the engine's to ask of the simulator, for the open API: a client has them there.
+    const candles = await operator.call('sim.candles', [3, '5m']).catch((error: unknown) => error)
+    expect((candles as RefusedError).status).toBe(403)
+    const drawn = await get<{ candles: { close: string }[] }>('/v1/candles/3/5m')
+    expect(drawn.candles.at(-1)?.close).toMatch(/^\d+$/)
     // The operator turns addresses away at the engine. A service may not, and may not see whom.
     const atEngine = (token: string) =>
       rpcClient({ baseUrl: desk.engineUrl, token, callee: 'engine', scheduler: systemScheduler })
