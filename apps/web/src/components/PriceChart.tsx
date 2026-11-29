@@ -231,6 +231,13 @@ export function PriceChart(props: { readonly symbol: Wire<SymbolView>; readonly 
             {now.can === 'close' ? 'CLOSE ONLY' : now.label.toUpperCase()}
           </p>
         )}
+        {/* Until the candles come. A first answer of many days can take the simulator a while, and one that the open
+            API gave up on is asked for again: the chart says it is loading, and never shows an empty frame alone. */}
+        {candles.data === undefined && (
+          <p className="chart-loading" role="status">
+            Loading the chart…
+          </p>
+        )}
       </div>
       <figcaption>
         The simulator's own price, in simulated time. The desk's reference price is the median of

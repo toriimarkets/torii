@@ -131,6 +131,42 @@
   align-items: center;
 }
 
+/* Where the browser has no wallet, the panel that says where to find one: a rule of ink, as the page is drawn, and no
+   shadow. Its buttons are a thumb's height. */
+.wallet-choice {
+  width: min(28rem, calc(100vw - 2 * var(--s4)));
+  max-width: none;
+  padding: var(--s5);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+}
+.wallet-choice::backdrop {
+  background: rgba(29, 27, 24, 0.45);
+}
+.wallet-choice h2 {
+  font-size: 1.5rem;
+}
+.wallet-choice p {
+  color: var(--ink-soft);
+}
+.wallet-choice > * + *,
+.wallet-another > * + * {
+  margin-top: var(--s3);
+}
+.wallet-choice button.quiet {
+  width: 100%;
+  min-height: 44px;
+  font-size: var(--text-m);
+}
+.wallet-choice .wallet-address {
+  padding: var(--s2) var(--s3);
+  background: var(--paper-well);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 button.quiet {
   padding: var(--s2) var(--s3);
   background: transparent;

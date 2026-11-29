@@ -594,7 +594,8 @@ button.band-toggle {
   font-weight: 600;
 }
 
-button.primary {
+button.primary,
+a.button.primary {
   width: 100%;
   min-height: 52px;
   padding: var(--s3) var(--s4);
@@ -606,8 +607,16 @@ button.primary {
   font-weight: 600;
   transition: background 160ms var(--ease);
 }
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+a.button.primary:hover {
   background: #35312b;
+}
+/* A link that leaves the page, drawn as the screen's primary button. */
+a.button.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 button.primary:disabled {
   background: transparent;
@@ -849,6 +858,19 @@ button.primary.second:hover:not(:disabled) {
   position: relative;
   height: 280px;
   border-bottom: 1px solid var(--rule);
+}
+/* Over the chart's canvas, which paints its whole box, as the state of the market is. */
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+  pointer-events: none;
 }
 .chart-state {
   position: absolute;

@@ -1,8 +1,10 @@
+import { ProblemNote } from './ProblemNote.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { price, usd, type Kind } from '../format.ts'
 import type { ConfigView, PositionView, Wire } from '../types.ts'
 import { addMargin } from '../wallet/session.ts'
+import { problemOf } from '../wallet/problems.ts'
 import { useWallet } from '../wallet/wallet.tsx'
 
 /**
@@ -54,7 +56,7 @@ export function TopUp(props: {
     setProblem(null)
     addMargin(wallet, config, position.symbolId, amount)
       .catch((error: unknown) => {
-        setProblem(error instanceof Error ? error.message : 'The margin was not added.')
+        setProblem(problemOf(error))
       })
       .finally(() => {
         setBusy(false)
@@ -92,7 +94,11 @@ export function TopUp(props: {
           It takes {usd(asked)} to keep the position whole, and no collateral is free.
         </p>
       )}
-      {problem && <p className="top-up-note">{problem}</p>}
+      {problem && (
+        <p className="top-up-note">
+          <ProblemNote text={problem} />
+        </p>
+      )}
     </div>
   )
 }

@@ -103,3 +103,12 @@ button:disabled {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Under a problem's sentence, the wallet's own code and words: small, for a screenshot. */
+.problem-details {
+  display: block;
+  margin-top: var(--s1);
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

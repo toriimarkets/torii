@@ -1,8 +1,10 @@
+import { ProblemNote } from './ProblemNote.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { simText, wallClock } from '../time.ts'
 import type { ConfigView, PositionView, SymbolView, Wire } from '../types.ts'
 import { requestClose } from '../wallet/session.ts'
+import { problemOf } from '../wallet/problems.ts'
 import { useWallet } from '../wallet/wallet.tsx'
 
 /**
@@ -35,7 +37,7 @@ export function CloseRequest(props: {
     setProblem(null)
     requestClose(wallet, config, position.symbolId, close)
       .catch((error: unknown) => {
-        setProblem(error instanceof Error ? error.message : 'That did not work.')
+        setProblem(problemOf(error))
       })
       .finally(() => {
         setBusy(false)
@@ -99,7 +101,11 @@ export function CloseRequest(props: {
           </p>
         </>
       )}
-      {problem && <p className="top-up-note">{problem}</p>}
+      {problem && (
+        <p className="top-up-note">
+          <ProblemNote text={problem} />
+        </p>
+      )}
     </div>
   )
 }

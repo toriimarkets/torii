@@ -1,3 +1,4 @@
+import { ProblemNote } from './ProblemNote.tsx'
 import { DECLARATION } from '@desk/sdk/client'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { explorerTx } from '../api/desk.ts'
@@ -356,9 +357,11 @@ export function StartHere(props: {
             {props.busy ? 'Working…' : `Buy ${size === null ? '' : whole(size)} ${name}`}
           </button>
           <p className="ticket-note" role="status">
-            {props.problem ??
-              why ??
-              'One click. Your session key signs, and the relayer pays the gas.'}
+            {props.problem !== null ? (
+              <ProblemNote text={props.problem} />
+            ) : (
+              (why ?? 'One click. Your session key signs, and the relayer pays the gas.')
+            )}
           </p>
           {size !== null && largest !== null && size > largest && (
             <button
@@ -375,7 +378,7 @@ export function StartHere(props: {
       )}
       {number < 4 && props.problem && (
         <p className="ticket-note" role="status">
-          {props.problem}
+          <ProblemNote text={props.problem} />
         </p>
       )}
     </section>

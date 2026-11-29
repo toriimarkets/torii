@@ -257,6 +257,50 @@ describe('findSecretShapes', () => {
     expect(findSecretShapes(`txHash: ${key}`)).toEqual([])
     expect(findSecretShapes('DEPLOYER_PRIVATE' + '_KEY=\n')).toEqual([])
   })
+
+  // Each made up, and put together here, so that this file holds none of them whole.
+  const joined = (...parts: string[]): string => parts.join('')
+  const shapes: readonly (readonly [string, string])[] = [
+    // A chat bot's token one character short of a real one's: a public scanner took it for one.
+    ["a chat bot's token", joined('987654321', ':', 'AA', 'x'.repeat(32))],
+    ["a chat service's token or webhook", joined('xox', 'b-', '1234567890-abcdefghij')],
+    [
+      "a chat service's token or webhook",
+      joined('hooks.slack', '.com/services/', 'T0AB/B0CD/', 'q'.repeat(24)),
+    ],
+    [
+      "a chat service's token or webhook",
+      joined('discord', '.com/api/webhooks/', '123456789/', 'w'.repeat(40)),
+    ],
+    ["a code host's token", joined('gh', 'p_', 'a'.repeat(36))],
+    ["a cloud's access key", joined('AK', 'IA', 'Q'.repeat(16))],
+    ["a cloud's access key", joined('AI', 'za', 'k'.repeat(35))],
+    ["a payment service's key", joined('sk', '_live_', 'z'.repeat(24))],
+    ["an AI service's key", joined('sk-', 'ant-', 'api03-', 'y'.repeat(40))],
+    ["a package registry's token", joined('np', 'm_', 'n'.repeat(36))],
+    ["a mail service's key", joined('SG', '.', 'm'.repeat(22), '.', 'g'.repeat(43))],
+    ["a node provider's key in an address", joined('mainnet.infura', '.io/v3/', 'f'.repeat(32))],
+    ["a host's deploy token", joined('fo', '1_', 'd'.repeat(43))],
+  ]
+  for (const [what, text] of shapes) {
+    it(`spots ${what}`, () => {
+      expect(findSecretShapes(`const value = '${text}'`).map((hit) => hit.what)).toEqual([what])
+    })
+  }
+
+  it('leaves alone what only looks a little like a token', () => {
+    for (const text of [
+      // A time of day, a chain id and a ratio.
+      '12:34:56',
+      '84532:1',
+      // A webhook of the alert tests, whose id and secret are too short for a real one's.
+      joined('https://discord', '.com/api/webhooks/1/a-secret?wait=true'),
+      // A key that names itself as one but holds nothing like it.
+      'sk_test_short',
+    ]) {
+      expect(findSecretShapes(text)).toEqual([])
+    }
+  })
 })
 
 describe('commit messages', () => {

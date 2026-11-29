@@ -3,7 +3,9 @@ import type { SymbolsView, Wire } from '../types.ts'
 import type { ReactNode } from 'react'
 import { short } from '../format.ts'
 import { STOCKS_OPEN_AT } from '../opens.ts'
+import { splitProblem } from '../wallet/problems.ts'
 import { useWallet } from '../wallet/wallet.tsx'
+import { WalletChoice } from './WalletChoice.tsx'
 
 const PHASES: Record<string, string> = {
   morning: 'Morning session',
@@ -159,18 +161,16 @@ export function Shell(props: {
             </button>
           ) : (
             <>
-              {wallet.hasBrowserWallet && (
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={wallet.connect}
-                  disabled={wallet.connecting}
-                >
-                  Connect a wallet
-                </button>
-              )}
+              <button
+                type="button"
+                className="quiet"
+                onClick={wallet.connect}
+                disabled={wallet.connecting}
+              >
+                Connect a wallet
+              </button>
               {wallet.problem && (
-                <span className="label" role="status" title={wallet.problem}>
+                <span className="label" role="status" title={splitProblem(wallet.problem).sentence}>
                   Not connected
                 </span>
               )}
@@ -179,14 +179,12 @@ export function Shell(props: {
                   Use a test wallet
                 </button>
               )}
-              {!wallet.hasBrowserWallet && !props.localChain && (
-                <span className="label">No wallet in this browser</span>
-              )}
             </>
           )}
         </div>
       </header>
       <main tabIndex={-1}>{props.children}</main>
+      <WalletChoice />
     </div>
   )
 }

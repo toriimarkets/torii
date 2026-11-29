@@ -12,7 +12,7 @@ The first design rule is to decide the worst-case loss first, and then to make t
 
 ## Try it
 
-The desk runs on Base Sepolia, and its web app is at **[toriimarkets.pages.dev](https://toriimarkets.pages.dev)**. You need a browser wallet and nothing else, not even test ETH: you only sign, and the desk's relayer sends each transaction and pays its gas.
+The desk runs on Base Sepolia, and its web app is at **[toriimarkets.com](https://toriimarkets.com)**. You need a browser wallet and nothing else, not even test ETH: you only sign, and the desk's relayer sends each transaction and pays its gas.
 
 1. **Connect.** Open the site and connect your wallet on Base Sepolia, chain id 84532.
 2. **Take test collateral.** On the Portfolio page, take the faucet's grant: 5,000 in a test dollar, once for each address. Your wallet signs a permit, and the relayer deposits it in the vault.
@@ -141,7 +141,7 @@ The code is unaudited.
 
 ## Deployment
 
-Base Sepolia, chain id 84532. The web app is at [toriimarkets.pages.dev](https://toriimarkets.pages.dev), and the open API it uses, which anybody may use, at `https://toriimarkets-engine.fly.dev` ([docs/API.md](docs/API.md)). The deployment's record, [contracts/deployments/84532.json](contracts/deployments/84532.json), holds the same addresses and one value worked out from the files of the contracts' sources as they were deployed.
+Base Sepolia, chain id 84532. The web app is at [toriimarkets.com](https://toriimarkets.com), and the open API it uses, which anybody may use, at `https://toriimarkets-engine.fly.dev` ([docs/API.md](docs/API.md)). The deployment's record, [contracts/deployments/84532.json](contracts/deployments/84532.json), holds the same addresses and one value worked out from the files of the contracts' sources as they were deployed.
 
 | Contract         | Address                                                                                                                         |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |

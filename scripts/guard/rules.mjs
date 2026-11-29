@@ -197,7 +197,10 @@ export function findTerms(text, terms) {
 
 /**
  * Shapes that look like a secret. A full scanner runs as well where it is installed;
- * this check needs no install.
+ * this check needs no install. The shapes of providers' tokens are looser than the
+ * providers' own rules: a made-up token that is one character off a real one's shape
+ * is still taken for a secret by a public scanner, and a fixture is built from parts
+ * when the test runs instead (see services/stack/test/alert-address.test.ts).
  */
 const SECRET_SHAPES = [
   {
@@ -205,6 +208,41 @@ const SECRET_SHAPES = [
     pattern: /PRIVATE_KEY["']?\s*[:=]\s*["']?(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/g,
   },
   { what: 'a PEM private key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
+  // Where no digit stands before it: in a bot's address the token follows the word `bot` with nothing between.
+  { what: "a chat bot's token", pattern: /(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g },
+  {
+    what: "a chat service's token or webhook",
+    pattern:
+      /\bxox[abposr]-[A-Za-z0-9-]{10,}|hooks\.slack\.com\/services\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]{12,}|discord(?:app)?\.com\/api\/webhooks\/\d{6,}\/[\w-]{20,}|\b[MN][A-Za-z\d]{23,28}\.[\w-]{6}\.[\w-]{27,40}\b/g,
+  },
+  {
+    what: "a code host's token",
+    pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,})/g,
+  },
+  {
+    what: "a cloud's access key",
+    pattern: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,
+  },
+  {
+    what: "a payment service's key",
+    pattern: /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{20,}|\bwhsec_[A-Za-z0-9]{24,}/g,
+  },
+  {
+    what: "an AI service's key",
+    pattern:
+      /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}T3BlbkFJ[A-Za-z0-9_-]{16,}|\bsk-ant-[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z]{30,}/g,
+  },
+  { what: "a package registry's token", pattern: /\bnpm_[A-Za-z0-9]{30,}/g },
+  { what: "a mail service's key", pattern: /\bSG\.[\w-]{16,}\.[\w-]{30,}/g },
+  {
+    what: "a node provider's key in an address",
+    pattern:
+      /infura\.io\/v3\/[0-9a-f]{32}|alchemy\.com\/v2\/[A-Za-z0-9_-]{24,}|quiknode\.pro\/[0-9a-f]{32,}/g,
+  },
+  {
+    what: "a host's deploy token",
+    pattern: /\bfo1_[A-Za-z0-9_-]{30,}|FlyV1 fm[12]_[A-Za-z0-9+/=_-]{40,}/g,
+  },
 ]
 
 /**

@@ -1,9 +1,11 @@
+import { ProblemNote } from './ProblemNote.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { unitOf, usd, whole, type Kind } from '../format.ts'
 import { until } from '../time.ts'
 import type { ConfigView, PositionView, Wire } from '../types.ts'
 import { addMargin } from '../wallet/session.ts'
+import { problemOf } from '../wallet/problems.ts'
 import { useWallet } from '../wallet/wallet.tsx'
 
 /** A cent of collateral: what is added is a cent more than what is owed, so that rounding cannot leave it short. */
@@ -57,7 +59,7 @@ export function BudgetCut(props: {
     setProblem(null)
     addMargin(wallet, config, position.symbolId, amount)
       .catch((error: unknown) => {
-        setProblem(error instanceof Error ? error.message : 'The margin was not added.')
+        setProblem(problemOf(error))
       })
       .finally(() => {
         setBusy(false)
@@ -102,7 +104,11 @@ export function BudgetCut(props: {
             It takes {usd(asked)} of margin to keep the position whole, and no collateral is free.
           </p>
         ))}
-      {problem && <p className="top-up-note">{problem}</p>}
+      {problem && (
+        <p className="top-up-note">
+          <ProblemNote text={problem} />
+        </p>
+      )}
     </div>
   )
 }

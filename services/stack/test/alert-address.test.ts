@@ -17,9 +17,14 @@ import {
 import { alertsOf } from '../src/process/config.ts'
 import { withoutAlarm } from '../src/status.ts'
 
-/** A bot's token and a chat, made up, as the address of a chat service's bot carries them. */
-const TOKEN = '987654321:AAFakeTokenOfABotThatIsNotReal_Q7x'
+/**
+ * A bot's token and a chat, made up, as the address of a chat service's bot carries them: the bot's id, a colon and its
+ * secret. The token is put together when the test runs. Written out whole, a made-up token has the very shape of a
+ * real one, and a scanner of secrets takes it for one that leaked.
+ */
+const BOT_ID = '987654321'
 const SECRET_HALF = 'AAFakeTokenOfABotThatIsNotReal_Q7x'
+const TOKEN = [BOT_ID, SECRET_HALF].join(':')
 const CHAT = '-1009876543210'
 const BOT_HOST = 'https://api.telegram.org'
 const BOT_URL = `${BOT_HOST}/bot${TOKEN}/sendMessage?chat_id=${CHAT}`
@@ -27,7 +32,7 @@ const CUT_AND_GOES_ON = `Cut here: one message takes 4,096 characters. The list 
 
 /** No part of the bot's address in a text: not the whole, not the token, not either half of it, not the chat. */
 function carriesNothingOf(text: string): void {
-  for (const part of [BOT_URL, TOKEN, SECRET_HALF, CHAT, `bot${TOKEN}`, 'chat_id=']) {
+  for (const part of [BOT_URL, TOKEN, BOT_ID, SECRET_HALF, CHAT, `bot${TOKEN}`, 'chat_id=']) {
     expect(text.includes(part), `${part} in: ${text}`).toBe(false)
   }
 }

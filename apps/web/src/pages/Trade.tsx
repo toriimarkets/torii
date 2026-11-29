@@ -39,8 +39,8 @@ import {
   takeFaucet,
   type Session,
 } from '../wallet/session.ts'
-import { NO_WALLET } from '../wallet/found.ts'
-import { useWallet } from '../wallet/wallet.tsx'
+import { Plain, problemOf } from '../wallet/problems.ts'
+import { LOCAL_DESK, useWallet } from '../wallet/wallet.tsx'
 
 const FX = 1
 const STRESS_TEXT = ['', 'On alert', 'Near its limit', 'Locked at its limit'] as const
@@ -151,7 +151,7 @@ export function Trade(props: {
     try {
       await work()
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'That did not work.')
+      setProblem(problemOf(error))
     } finally {
       setBusy(false)
       await queryClient.invalidateQueries({ queryKey: ['account'] })
@@ -160,9 +160,10 @@ export function Trade(props: {
 
   const onStep = (): void => {
     if (step === 'connect') {
-      if (wallet.hasBrowserWallet) wallet.connect()
-      else if (config.chainId === 31_337) wallet.connectLocal()
-      else setProblem(NO_WALLET)
+      // On a local chain a browser without a wallet takes the tab's own test wallet. Anywhere else the wallet's connect
+      // shows where to find a wallet if the browser has none.
+      if (!wallet.hasBrowserWallet && LOCAL_DESK && config.chainId === 31_337) wallet.connectLocal()
+      else wallet.connect()
       return
     }
     if (step === 'start') {
@@ -185,7 +186,7 @@ export function Trade(props: {
         else if (!before.faucetClaimed) await takeFaucet(trader)
         const now = (await account.refetch()).data
         if (!now || BigInt(now.wallet) === 0n) {
-          throw new Error(
+          throw new Plain(
             'This wallet holds no test collateral, and the faucet gives an address its grant once.',
           )
         }
@@ -216,7 +217,7 @@ export function Trade(props: {
         if (error instanceof ApiError && error.message.includes('not signed by its trader')) {
           forgetSession(session.trader)
           setSession(null)
-          throw new Error('Your session has ended. Sign once to start a new one.', {
+          throw new Plain('Your session has ended. Sign once to start a new one.', {
             cause: error,
           })
         }

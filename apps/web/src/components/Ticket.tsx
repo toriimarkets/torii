@@ -1,3 +1,4 @@
+import { ProblemNote } from './ProblemNote.tsx'
 import { DECLARATION } from '@desk/sdk/client'
 import { useEffect, useId, useMemo, useState } from 'react'
 import {
@@ -497,13 +498,16 @@ export function Ticket(props: {
         </button>
       )}
       <p className="ticket-note" role="status">
-        {props.problem ??
-          (shutForTheNight ? 'A position in it can still be closed, under the price.' : why) ??
+        {props.problem !== null ? (
+          <ProblemNote text={props.problem} />
+        ) : (
+          ((shutForTheNight ? 'A position in it can still be closed, under the price.' : why) ??
           (props.step === null
             ? withLevels
               ? 'One click, and then your wallet signs once for the levels.'
               : 'One click. Your session key signs, and the relayer pays the gas.'
-            : stepNote(props.step, props.declares))}
+            : stepNote(props.step, props.declares)))
+        )}
       </p>
       {over && (
         <button

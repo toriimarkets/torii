@@ -12,7 +12,7 @@ import { Portfolio } from './pages/Portfolio.tsx'
 import { Risk } from './pages/Risk.tsx'
 import { Stats } from './pages/Stats.tsx'
 import { Trade } from './pages/Trade.tsx'
-import { useWallet } from './wallet/wallet.tsx'
+import { LOCAL_DESK, useWallet } from './wallet/wallet.tsx'
 
 /** Where this browser keeps whether the four steps of a first trade were done or skipped. */
 const START_HERE_SLOT = 'desk.start-here'
@@ -66,7 +66,8 @@ export function App() {
   // On a local chain, `?wallet=test` starts with a wallet made in this tab: the site can be tried
   // without a wallet extension, and without touching one that is there.
   const wallet = useWallet()
-  const localChain = config.data?.chainId === 31_337
+  // The test wallet of a local desk: on a page built for one, whose desk names the local chain.
+  const localChain = LOCAL_DESK && config.data?.chainId === 31_337
   useEffect(() => {
     const asked = new URLSearchParams(window.location.search).get('wallet') === 'test'
     if (localChain && asked && wallet.kind !== 'local') wallet.connectLocal()

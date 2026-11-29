@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { desk } from '../api/desk.ts'
 import { useAccountView, useFaucet } from '../api/hooks.ts'
 import { BandRuler } from '../components/BandRuler.tsx'
+import { ProblemNote } from '../components/ProblemNote.tsx'
 import { Tx } from '../components/Onchain.tsx'
 import { Fact, Facts, Page, Section, Waiting } from '../components/Page.tsx'
 import { BudgetCut } from '../components/BudgetCut.tsx'
@@ -23,8 +24,8 @@ import type {
 } from '../types.ts'
 import { useRulerSize } from '../useRulerSize.ts'
 import { askToWithdraw, depositAll, takeFaucet, takeOut } from '../wallet/session.ts'
-import { NO_WALLET } from '../wallet/found.ts'
-import { useWallet, type Wallet } from '../wallet/wallet.tsx'
+import { problemOf } from '../wallet/problems.ts'
+import { LOCAL_DESK, useWallet, type Wallet } from '../wallet/wallet.tsx'
 
 const PATHS = ['', 'Internal offset', 'Firm quote', 'Inventory buffer', 'Hedge-first'] as const
 const abs = (value: bigint): bigint => (value < 0n ? -value : value)
@@ -54,7 +55,7 @@ export function Portfolio(props: {
               Connect a wallet to see its account. You sign, the relayer sends, and you never pay
               gas. Nothing here has any value: the collateral is a test token from a faucet.
             </p>
-            <Connect wallet={wallet} local={config.chainId === 31_337} />
+            <Connect wallet={wallet} local={LOCAL_DESK && config.chainId === 31_337} />
           </div>
         </Section>
       </Page>
@@ -85,33 +86,31 @@ export function Portfolio(props: {
 
 function Connect(props: { readonly wallet: Wallet; readonly local: boolean }) {
   const { wallet, local } = props
-  if (wallet.hasBrowserWallet) {
-    return (
-      <div className="act-side">
-        <button
-          type="button"
-          className="primary"
-          onClick={wallet.connect}
-          disabled={wallet.connecting}
-        >
-          Connect a wallet
-        </button>
-        {wallet.problem && (
-          <p className="act-note" role="status">
-            {wallet.problem}
-          </p>
-        )}
-      </div>
-    )
-  }
-  if (local) {
+  if (local && !wallet.hasBrowserWallet) {
     return (
       <button type="button" className="primary" onClick={wallet.connectLocal}>
         Use a test wallet
       </button>
     )
   }
-  return <p className="act-note">{NO_WALLET}</p>
+  // Where the browser has no wallet, the wallet's connect shows where to find one.
+  return (
+    <div className="act-side">
+      <button
+        type="button"
+        className="primary"
+        onClick={wallet.connect}
+        disabled={wallet.connecting}
+      >
+        Connect a wallet
+      </button>
+      {wallet.problem && (
+        <p className="act-note" role="status">
+          <ProblemNote text={wallet.problem} />
+        </p>
+      )}
+    </div>
+  )
 }
 
 /**
@@ -188,7 +187,7 @@ function Cash(props: {
     setProblem(null)
     work()
       .catch((error: unknown) => {
-        setProblem(error instanceof Error ? error.message : 'That did not work.')
+        setProblem(problemOf(error))
       })
       .finally(() => {
         setBusy(false)
@@ -311,7 +310,14 @@ function Cash(props: {
             {busy ? 'Working…' : label}
           </button>
           <p className="act-note" role="status">
-            {grantsGone ?? problem ?? (doing === 'ask' && amountText !== '' ? (why ?? note) : note)}
+            {grantsGone ??
+              (problem !== null ? (
+                <ProblemNote text={problem} />
+              ) : doing === 'ask' && amountText !== '' ? (
+                (why ?? note)
+              ) : (
+                note
+              ))}
           </p>
           {putIn !== null && canTakeOut && (
             <p className="act-other">

@@ -13,6 +13,7 @@ import { domainOf, type ConfigView, type OrderResult } from '@desk/stack/client'
 import { keccak256, toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { desk } from '../api/desk.ts'
+import { Plain } from './problems.ts'
 import type { Wallet } from './wallet.tsx'
 
 /**
@@ -62,7 +63,7 @@ export function forgetSession(trader: Address): void {
 /** Makes a session key, has the wallet sign for it, and has the relayer register it. */
 export async function startSession(wallet: Wallet, config: ConfigView): Promise<Session> {
   const trader = wallet.address
-  if (!trader) throw new Error('No wallet is connected.')
+  if (!trader) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const secret = generatePrivateKey()
   const key = privateKeyToAccount(secret)
   const validUntil = BigInt(Math.floor(Date.now() / 1_000) + SESSION_SECONDS)
@@ -74,7 +75,7 @@ export async function startSession(wallet: Wallet, config: ConfigView): Promise<
     message: session,
   })
   const registered = await desk.session({ session, signature })
-  if (registered.status !== 'success') throw new Error('The session was not registered.')
+  if (registered.status !== 'success') throw new Plain('The session was not registered. Try again.')
   try {
     sessionStorage.setItem(
       slot(trader),
@@ -89,7 +90,7 @@ export async function startSession(wallet: Wallet, config: ConfigView): Promise<
 /** Takes the faucet's grant of test collateral, if the address has not had it. */
 export async function takeFaucet(trader: Address): Promise<void> {
   const granted = await desk.faucet(trader)
-  if (granted.status !== 'success') throw new Error('The faucet did not pay out.')
+  if (granted.status !== 'success') throw new Plain('The faucet did not pay out. Try again.')
 }
 
 /** Deposits test collateral from the wallet into the vault, with a permit the wallet signs: no gas. */
@@ -100,7 +101,7 @@ export async function depositAll(
   permitNonce: bigint,
 ): Promise<void> {
   const owner = wallet.address
-  if (!owner) throw new Error('No wallet is connected.')
+  if (!owner) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const deadline = BigInt(Math.floor(Date.now() / 1_000) + 600)
   const signature = await wallet.signTypedData({
     domain: domainOf(config, 'collateral'),
@@ -115,7 +116,7 @@ export async function depositAll(
     },
   })
   const deposited = await desk.deposit({ owner, amount, deadline, signature })
-  if (deposited.status !== 'success') throw new Error('The deposit did not go through.')
+  if (deposited.status !== 'success') throw new Plain('The deposit did not go through. Try again.')
 }
 
 /**
@@ -128,7 +129,7 @@ export async function askToWithdraw(
   amount: bigint,
 ): Promise<void> {
   const trader = wallet.address
-  if (!trader) throw new Error('No wallet is connected.')
+  if (!trader) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const request = {
     trader,
     amount,
@@ -142,13 +143,13 @@ export async function askToWithdraw(
     message: request,
   })
   const asked = await desk.requestWithdraw({ request, signature })
-  if (asked.status !== 'success') throw new Error('The request did not go through.')
+  if (asked.status !== 'success') throw new Plain('The request did not go through. Try again.')
 }
 
 /** Has the vault pay a withdrawal whose delay has passed. Nothing is signed: anyone may ask for it. */
 export async function takeOut(trader: Address): Promise<void> {
   const paid = await desk.executeWithdraw(trader)
-  if (paid.status !== 'success') throw new Error('The vault did not pay out.')
+  if (paid.status !== 'success') throw new Plain('The vault did not pay out. Try again.')
 }
 
 let counter = 0n
@@ -167,7 +168,7 @@ export async function addMargin(
   amount: bigint,
 ): Promise<void> {
   const trader = wallet.address
-  if (!trader) throw new Error('No wallet is connected.')
+  if (!trader) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const request = (): {
     trader: Address
     symbolId: bigint
@@ -206,7 +207,7 @@ export async function addMargin(
   const second = request()
   const signature = await wallet.signTypedData(typed(second))
   const added = await desk.addMargin({ request: second, signature })
-  if (added.status !== 'success') throw new Error('The margin was not added.')
+  if (added.status !== 'success') throw new Plain('The margin was not added. Try again.')
 }
 
 /**
@@ -224,7 +225,7 @@ export async function requestClose(
   close: boolean,
 ): Promise<void> {
   const trader = wallet.address
-  if (!trader) throw new Error('No wallet is connected.')
+  if (!trader) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const request = (): {
     trader: Address
     symbolId: bigint
@@ -248,7 +249,9 @@ export async function requestClose(
       primaryType: 'CloseRequest',
       message,
     }) as const
-  const failed = close ? 'The request was not taken.' : 'The request was not taken back.'
+  const failed = close
+    ? 'The request was not taken. Try again.'
+    : 'The request was not taken back. Try again.'
   const session = loadSession(trader)
   if (session) {
     const first = request()
@@ -264,7 +267,7 @@ export async function requestClose(
   const second = request()
   const signature = await wallet.signTypedData(typed(second))
   const asked = await desk.requestClose({ request: second, signature })
-  if (asked.status !== 'success') throw new Error(failed)
+  if (asked.status !== 'success') throw new Plain(failed)
 }
 
 /** How long the request a position's take profit and stop loss hold lasts: a day, the most the desk takes. */
@@ -282,7 +285,7 @@ export async function setLevels(
   levels: { readonly takeProfit: bigint | null; readonly stopLoss: bigint | null },
 ): Promise<void> {
   const trader = wallet.address
-  if (!trader) throw new Error('No wallet is connected.')
+  if (!trader) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   counter += 1n
   const request = {
     trader,
@@ -311,7 +314,7 @@ export async function takeBackLevels(
   nonce: bigint,
 ): Promise<void> {
   const account = wallet.address
-  if (!account) throw new Error('No wallet is connected.')
+  if (!account) throw new Plain('No wallet is connected. Connect a wallet, then try again.')
   const message = levelsTakenBackText(account, BigInt(symbolId), nonce, config.chainId)
   const session = loadSession(account)
   const signature = session
