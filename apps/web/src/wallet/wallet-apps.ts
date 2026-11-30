@@ -6,11 +6,16 @@
  *   apple-app-site-association gives every path to MetaMask's app.
  * - Coinbase Wallet: its docs give no link that carries a WalletConnect link. Its documented link,
  *   https://go.cb-w.com/dapp?cb_url=, opens this page in the app's own browser, where the wallet is in the page.
- * - Trust Wallet: https://link.trustwallet.com/wc?uri=, the WalletConnect route of its developer docs.
+ * - Trust Wallet: its own scheme, trust://wc?uri=, which opens that app alone. Its universal link's host,
+ *   link.trustwallet.com, serves no apple-app-site-association, so an iPhone takes that link to the browser; and its
+ *   developer docs now redirect to its home page (30 November 2026). The form is WalletConnect's own for a wallet's
+ *   scheme: `trust://wc?uri=` to pair, and `trust://wc?requestId=…&sessionTopic=…` before a later request. Not yet
+ *   opened on a phone.
  * - Rainbow: https://rnbwapp.com/wc?uri=, the universal link that carries a WalletConnect link. The domain's
  *   apple-app-site-association gives every path to Rainbow's app.
  *
- * The WalletConnect link is encoded whole, as a `uri` parameter.
+ * The WalletConnect link is encoded whole, as a `uri` parameter. Where a link is a scheme of the app's own, no host is
+ * sent anything.
  */
 export interface WalletApp {
   readonly id: 'metamask' | 'coinbase' | 'trust' | 'rainbow'
@@ -38,9 +43,9 @@ export const WALLET_APPS: readonly WalletApp[] = [
   {
     id: 'trust',
     name: 'Trust Wallet',
-    link: (walletConnect) =>
-      `https://link.trustwallet.com/wc?uri=${encodeURIComponent(walletConnect)}`,
-    returnTo: 'https://link.trustwallet.com',
+    link: (walletConnect) => `trust://wc?uri=${encodeURIComponent(walletConnect)}`,
+    // WalletConnect's client takes off the last slash and adds `/wc?requestId=…`: `trust://wc?requestId=…`.
+    returnTo: 'trust://',
   },
   {
     id: 'rainbow',

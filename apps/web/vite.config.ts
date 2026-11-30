@@ -8,9 +8,16 @@ const LOCAL_API = 'http://127.0.0.1:8787'
 /**
  * WalletConnect's relay, the one host a page built with a WalletConnect project asks besides the open API. Its provider
  * names others: its verify service, which it loads in a frame, its telemetry, which the page turns off, and a node for
- * reads, which the page makes none of. The policy allows none of them.
+ * reads, which the page makes none of. The policy lets in the verify service's frame and none of the others.
  */
 export const WALLETCONNECT_RELAY = 'wss://relay.walletconnect.org'
+
+/**
+ * WalletConnect's verify frame, the one source of frames a page built with a WalletConnect project allows: it lets the
+ * wallet confirm the request comes from this site. Kept out, the provider waits five seconds for it before it sends a
+ * pairing or a request to the wallet.
+ */
+export const WALLETCONNECT_VERIFY = 'https://verify.walletconnect.org'
 
 /**
  * What the built page may load and whom it may ask.
@@ -18,9 +25,10 @@ export const WALLETCONNECT_RELAY = 'wss://relay.walletconnect.org'
  * The web app is a client of the open API and of nothing else, and this is where the
  * browser is told so: scripts, styles, fonts and images come from the site itself, and a
  * request goes to the open API or nowhere, but for WalletConnect's relay in a page built with
- * a project of WalletConnect's. The policy is written into the page at build time, because
- * the API's address is known then. A page that is being developed has none: the development
- * server reloads modules in ways the policy would refuse.
+ * a project of WalletConnect's, whose verify frame is then the one frame the page may hold.
+ * The policy is written into the page at build time, because the API's address is known then.
+ * A page that is being developed has none: the development server reloads modules in ways the
+ * policy would refuse.
  */
 export function contentPolicyOf(apiUrl: string, walletConnect: boolean): string {
   const api = new URL(apiUrl)
@@ -33,6 +41,7 @@ export function contentPolicyOf(apiUrl: string, walletConnect: boolean): string 
     "font-src 'self'",
     "img-src 'self' data:",
     `connect-src ${api.origin} ${stream}${walletConnect ? ` ${WALLETCONNECT_RELAY}` : ''}`,
+    ...(walletConnect ? [`frame-src ${WALLETCONNECT_VERIFY}`] : []),
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; ')

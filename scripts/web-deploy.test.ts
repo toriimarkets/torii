@@ -120,6 +120,7 @@ describe('pnpm web:deploy', () => {
     expect(page).toContain('connect-src https://api.example.test wss://api.example.test;')
     expect(page).not.toContain('127.0.0.1')
     expect(page).not.toContain('walletconnect')
+    expect(page).not.toContain('frame-src')
     expect(existsSync(path.join(dist, '_headers'))).toBe(true)
     // No source map while the repository is private: a map would publish the sources of the page.
     const assets = readdirSync(path.join(dist, 'assets'))
@@ -155,7 +156,7 @@ describe('pnpm web:deploy', () => {
     expect(call?.middleware).toContain('export function onRequest(context)')
   }, 120_000)
 
-  it("offers WalletConnect with the project it was told of, and lets the page ask WalletConnect's relay alone", () => {
+  it('offers WalletConnect with the project it was told of, and lets the page ask its relay and frame its verify service alone', () => {
     const project = '0123456789abcdef0123456789abcdef'
     const dry = run(['--dry-run'], { WALLETCONNECT_PROJECT_ID: project })
     expect(dry.status, dry.stderr).toBe(0)
@@ -170,7 +171,9 @@ describe('pnpm web:deploy', () => {
     expect(page).toContain(
       'connect-src https://api.example.test wss://api.example.test wss://relay.walletconnect.org;',
     )
-    expect(page).not.toContain('frame-src')
+    // One source of frames, WalletConnect's verify service, and no other.
+    expect(page).toContain('frame-src https://verify.walletconnect.org;')
+    expect(page.match(/frame-src [^;"]*/g)).toEqual(['frame-src https://verify.walletconnect.org'])
     // The project ships in the page.
     const scripts = readdirSync(path.join(dist, 'assets'))
       .filter((name) => name.endsWith('.js'))

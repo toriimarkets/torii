@@ -57,7 +57,7 @@ describe('the wallet apps a phone is offered', () => {
     expect(links).toEqual([
       ['MetaMask', `https://metamask.app.link/wc?uri=${encoded}`],
       ['Coinbase Wallet', `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(PAGE)}`],
-      ['Trust Wallet', `https://link.trustwallet.com/wc?uri=${encoded}`],
+      ['Trust Wallet', `trust://wc?uri=${encoded}`],
       ['Rainbow', `https://rnbwapp.com/wc?uri=${encoded}`],
       ['Other wallet', URI],
     ])
@@ -79,6 +79,13 @@ describe('the wallet apps a phone is offered', () => {
     expect(JSON.parse(browser.get(WALLETCONNECT_DEEPLINK_CHOICE) ?? 'null')).toEqual({
       href: 'https://rnbwapp.com',
       name: 'Rainbow',
+    })
+    // Trust Wallet by its own scheme: WalletConnect's client opens trust://wc?requestId=… from it.
+    pickApp('trust')
+    openThePickedApp()
+    expect(JSON.parse(browser.get(WALLETCONNECT_DEEPLINK_CHOICE) ?? 'null')).toEqual({
+      href: 'trust://',
+      name: 'Trust Wallet',
     })
   })
 
