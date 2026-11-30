@@ -249,24 +249,23 @@ button.band-toggle {
   fill: var(--ink-faint);
 }
 .ruler-caption.onchain-fill {
-  fill: var(--indigo);
+  fill: var(--text-soft);
 }
 .ruler-note {
   font-family: var(--font-text);
   font-size: 10.5px;
   fill: var(--ink-faint);
 }
-/* Bold, and 19 px at the least where it is in vermilion (`BandRuler`'s `boxWidth`): large text, for which vermilion on
-   paper, at 4.33 to 1, is dark enough. */
+/* Bold, and 19 px at the least where it is the page's emphasis (`BandRuler`'s `boxWidth`). */
 .ruler-price {
   font-family: var(--font-text);
   font-size: 19px;
   font-weight: 700;
   fill: currentColor;
 }
-/* The price mark takes its colour from here: vermilion, or ink where another mark on the page has the vermilion. */
+/* The price mark takes its colour from here: the text's own, where it is the emphasis and where it is not. */
 .ruler-live {
-  color: var(--vermilion);
+  color: var(--text);
 }
 .ruler-live-ink {
   color: var(--ink);
@@ -596,19 +595,19 @@ button.band-toggle {
 button.primary,
 a.button.primary {
   width: 100%;
-  min-height: 52px;
-  padding: var(--s3) var(--s4);
+  min-height: 44px;
+  padding: var(--s2) var(--s4);
   background: var(--ink);
-  border: 1.5px solid var(--ink);
-  border-radius: 0;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
   color: var(--paper);
-  font-size: var(--text-l);
+  font-size: 15px;
   font-weight: 600;
   transition: background 160ms var(--ease);
 }
 button.primary:hover:not(:disabled),
 a.button.primary:hover {
-  background: #35312b;
+  background: color-mix(in srgb, var(--ink) 82%, var(--paper));
 }
 /* A link that leaves the page, drawn as the screen's primary button. */
 a.button.primary {
@@ -618,18 +617,9 @@ a.button.primary {
   text-decoration: none;
 }
 button.primary:disabled {
-  background: transparent;
-  color: var(--ink-faint);
-  border-style: dashed;
-  border-color: var(--rule-strong);
-}
-/* While Start here is open, its button is the screen's one primary button: the ticket's is drawn in outline. */
-button.primary.second:not(:disabled) {
-  background: transparent;
-  color: var(--ink);
-}
-button.primary.second:hover:not(:disabled) {
-  background: var(--paper-well);
+  background: var(--well);
+  color: var(--text-faint);
+  border-color: var(--line);
 }
 .ticket-note {
   min-height: 2.9em;
@@ -697,96 +687,86 @@ button.primary.second:hover:not(:disabled) {
     flex-direction: column;
     align-items: flex-start;
   }
+
+  /*
+   * On a phone the page follows the order of a trade: the symbol, its chart, the two prices and the spread, the
+   * ticket and what became of the last order, and then the rest, the symbols last. The board and the box of the chart
+   * give their parts to the page's one column, which is then the container the board's own rules ask about. Each rule
+   * here names the page, so that it stands above a part's own rule further down this sheet.
+   */
+  .trade {
+    display: flex;
+    flex-direction: column;
+    container: board / inline-size;
+  }
+  .trade > .board,
+  .trade .chart-and-quotes {
+    display: contents;
+  }
+  /* A board drawn as no box is no container: the page's column answers the board's rules in its place. */
+  .trade > .board {
+    container: none;
+  }
+  .trade .board-head {
+    order: 1;
+    margin: var(--s4) var(--s4) 0;
+  }
+  .trade .chart {
+    order: 2;
+    margin: var(--s4) var(--s4) 0;
+  }
+  .trade .two-way,
+  .trade .wider {
+    order: 3;
+    margin-inline: var(--s4);
+  }
+  .trade .ticket-column {
+    order: 4;
+  }
+  .trade .receipt {
+    order: 5;
+    margin-inline: var(--s4);
+  }
+  .trade .quotes {
+    order: 6;
+    margin: var(--s5) var(--s4) 0;
+  }
+  .trade .band-line,
+  .trade .ruler {
+    order: 7;
+    margin-inline: var(--s4);
+  }
+  .trade .position,
+  .trade .levels,
+  .trade .top-up {
+    order: 8;
+    margin-inline: var(--s4);
+  }
+  .trade .symbols {
+    order: 9;
+    max-height: none;
+    margin-top: var(--s5);
+    border-bottom: 0;
+    border-top: 1.5px solid var(--ink);
+  }
+  /* The prices by size a size smaller, with room between the two prices: four columns of figures in a phone's width. */
+  .trade .quotes tbody td,
+  .trade .quotes tbody th {
+    font-size: var(--text-m);
+  }
+  .trade .quotes td + td,
+  .trade .quotes th + th {
+    padding-left: var(--s3);
+  }
+  .trade .quotes thead th {
+    font-size: var(--text-xs);
+  }
 }
 
 /* ------------------------------------------------------------------ the first trade, the chart, the levels */
 
 .trade-page {
   display: block;
-}
-
-/* The four steps of a first trade: one tinted band across the page, under a hairline, with no card and no shadow. */
-.start-here {
-  display: grid;
-  gap: var(--s4);
-  padding: var(--s5) var(--s6);
-  background: var(--paper-well);
-  border-bottom: 1px solid var(--rule-strong);
-}
-.start-here-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s2) var(--s5);
-}
-.start-here-head h2 {
-  margin: 0;
-  font-size: 1.75rem;
-  line-height: 1;
-}
-.start-here-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: step;
-  font-size: var(--text-s);
-  color: var(--ink-soft);
-}
-.start-here-steps li {
-  counter-increment: step;
-  padding-top: var(--s1);
-  border-top: 2px solid var(--rule);
-}
-.start-here-steps li::before {
-  content: counter(step) '. ';
-}
-.start-here-steps li.done {
-  border-top-color: var(--ink-soft);
-}
-/* On the band's tinted paper the faint ink falls short of 4.5 to 1: labels and figures there are in the soft ink. */
-.start-here .label,
-.start-here .figures dt,
-.start-here .hint {
-  color: var(--ink-soft);
-}
-.start-here-steps li[aria-current='step'] {
-  color: var(--ink);
-  font-weight: 600;
-  border-top-color: var(--ink);
-}
-.start-here-skip {
-  margin-left: auto;
-  font-size: var(--text-s);
-  color: var(--ink-soft);
-}
-.start-here-body {
-  display: grid;
-  gap: var(--s3);
-  max-width: 44rem;
-}
-.start-here-lead {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-l);
-}
-.start-here-body button.primary {
-  justify-self: start;
-  min-width: 16rem;
-}
-.start-here-trade {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: var(--s6);
-  max-width: 52rem;
-}
-.start-here-trade > .start-here-lead,
-.start-here-trade > .figures,
-.start-here-trade > .hint,
-.start-here-trade > button,
-.start-here-trade > .ticket-note {
-  grid-column: 1 / -1;
 }
 
 /* The spread between the two prices, and the line that says why it is wider than usual. */
@@ -996,19 +976,6 @@ button.pick:hover {
 }
 
 @media (max-width: 760px) {
-  .start-here {
-    padding: var(--s4);
-  }
-  .start-here-trade {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .start-here-body button.primary {
-    justify-self: stretch;
-    min-width: 0;
-  }
-  .start-here-skip {
-    margin-left: 0;
-  }
   .chart-box {
     height: 220px;
   }

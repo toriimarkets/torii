@@ -173,7 +173,7 @@ It has eight pages:
 | Stats     | Fills and volume by simulated day, with labelled bots and team wallets in columns of their own.                                                                                                                                        |
 | About     | What this is and what it is not, and the addresses of the contracts.                                                                                                                                                                   |
 
-A page is one column of sections under rules, and a table becomes a list at the width of a phone. One element of a screen is in vermilion: the price on a ruler, the time on the day's strip, the worst case on its budget. A page that cannot be shown says so, and the others still open.
+A page is a column of panels, and a table becomes a list at the width of a phone. What matters most on a page stands at its top. The look is an exchange's: neutral greys, with green and red for buying and selling and for up and down alone, and the brand's vermilion only in the logo and under the tab that is open. A page that cannot be shown says so, and the others still open.
 
 ## Tests
 

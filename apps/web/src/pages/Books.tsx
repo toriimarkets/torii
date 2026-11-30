@@ -90,7 +90,7 @@ export function Books(props: { readonly config: ConfigView; readonly symbols: Wi
           </p>
         ) : (
           <>
-            {/* The page's one mark in vermilion: that something differs, and how much. */}
+            {/* The page's one emphasis: that something differs, and how much. */}
             <p className="prose mark-now">
               {view.breaks.length === 1
                 ? 'One difference stands now.'

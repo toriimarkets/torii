@@ -50,6 +50,15 @@ export function SymbolList(props: {
             <ul>
               {rows.map((symbol) => {
                 const now = nowOf(symbol)
+                // Under "No new positions now" a row says only what is less than closing: the heading says the rest.
+                const state =
+                  now.can === 'open'
+                    ? symbol.stress >= 2
+                      ? 'Near limit'
+                      : ''
+                    : split && now.can === 'close'
+                      ? ''
+                      : now.label
                 return (
                   <li key={symbol.id}>
                     <button
@@ -63,9 +72,7 @@ export function SymbolList(props: {
                       <span className="symbol-code num">{symbol.code}</span>
                       <span className="symbol-name">{symbol.name}</span>
                       <span className="symbol-price num">{price(symbol.mark, symbol.kind)}</span>
-                      <span className={`symbol-state state-can-${now.can}`}>
-                        {now.can === 'open' ? (symbol.stress >= 2 ? 'Near limit' : '') : now.label}
-                      </span>
+                      <span className={`symbol-state state-can-${now.can}`}>{state}</span>
                     </button>
                   </li>
                 )

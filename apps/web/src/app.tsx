@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useAccountView, useConfig, useHere, useSymbols } from './api/hooks.ts'
-import { hasAFirstFill } from './first-fill.ts'
+import { useConfig, useHere, useSymbols } from './api/hooks.ts'
 import { Guard } from './components/Guard.tsx'
 import { Shell } from './components/Shell.tsx'
 import { PAGES, type PageId } from './pages.ts'
@@ -16,26 +15,6 @@ import { Stats } from './pages/Stats.tsx'
 import { Trade } from './pages/Trade.tsx'
 import { LOCAL_DESK, useWallet } from './wallet/wallet.tsx'
 
-/** Where this browser keeps whether the four steps of a first trade were done or skipped. */
-const START_HERE_SLOT = 'desk.start-here'
-
-/** Whether the four steps are to be shown when the site opens: on a first visit, until they are done or skipped. */
-function firstVisit(): boolean {
-  try {
-    return localStorage.getItem(START_HERE_SLOT) === null
-  } catch {
-    return true
-  }
-}
-
-function rememberStartHere(how: 'done' | 'skipped'): void {
-  try {
-    localStorage.setItem(START_HERE_SLOT, how)
-  } catch {
-    // A browser that keeps nothing shows the steps again on the next visit.
-  }
-}
-
 const pageOf = (hash: string): PageId => {
   const id = hash.replace(/^#/, '')
   return PAGES.some(([page]) => page === id) ? (id as PageId) : 'trade'
@@ -49,8 +28,6 @@ export function App() {
   const [page, setPage] = useState<PageId>(() => pageOf(window.location.hash))
   // The symbol on the Trade page. It is kept here so that another page can send the visitor there with one chosen.
   const [chosen, setChosen] = useState(3)
-  // The four steps of a first trade: shown on a first visit, and again from the masthead's link.
-  const [startHere, setStartHere] = useState(firstVisit)
   useEffect(() => {
     const onHash = (): void => {
       setPage(pageOf(window.location.hash))
@@ -72,8 +49,6 @@ export function App() {
   // On a local chain, `?wallet=test` starts with a wallet made in this tab: the site can be tried
   // without a wallet extension, and without touching one that is there.
   const wallet = useWallet()
-  // Start here leaves the masthead once the wallet has a first fill: the page on how the desk works keeps it.
-  const account = useAccountView(wallet.address)
   // The test wallet of a local desk: on a page built for one, whose desk names the local chain.
   const localChain = LOCAL_DESK && config.data?.chainId === 31_337
   useEffect(() => {
@@ -84,6 +59,7 @@ export function App() {
   return (
     <Shell
       appName={APP_NAME}
+      config={config.data}
       page={page}
       onPage={setPage}
       clock={symbols.data}
@@ -97,12 +73,6 @@ export function App() {
       onTradeFx={() => {
         setChosen(1)
         setPage('trade')
-      }}
-      startHereInMasthead={!hasAFirstFill(account.data)}
-      onStartHere={() => {
-        setStartHere(true)
-        setPage('trade')
-        window.location.hash = 'trade'
       }}
     >
       {!config.data || !symbols.data ? (
@@ -119,14 +89,6 @@ export function App() {
               symbols={symbols.data}
               chosen={chosen}
               onChoose={setChosen}
-              startHere={startHere}
-              onStartHereClose={(done) => {
-                rememberStartHere(done ? 'done' : 'skipped')
-                setStartHere(false)
-              }}
-              onPortfolio={() => {
-                window.location.hash = 'portfolio'
-              }}
             />
           ) : page === 'portfolio' ? (
             <Portfolio
@@ -138,7 +100,14 @@ export function App() {
               }}
             />
           ) : page === 'markets' ? (
-            <Markets config={config.data} symbols={symbols.data} />
+            <Markets
+              config={config.data}
+              symbols={symbols.data}
+              onTrade={(symbolId) => {
+                setChosen(symbolId)
+                window.location.hash = 'trade'
+              }}
+            />
           ) : page === 'risk' ? (
             <Risk symbols={symbols.data} />
           ) : page === 'books' ? (

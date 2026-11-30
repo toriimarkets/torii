@@ -75,9 +75,9 @@ export function WalletChoice() {
         <>
           <WalletAppLinks uri={uri} page={address} />
           <p>
-            Each opens that app alone, and Coinbase Wallet opens this page in its own browser. Other
-            wallet opens whichever app on this phone takes WalletConnect links. Where none opens,
-            copy the link and paste it into your wallet app&apos;s WalletConnect.
+            Each opens that wallet&apos;s app, and Coinbase Wallet opens this page in its own
+            browser. Other wallet opens whichever app on this phone takes WalletConnect links. Where
+            none opens, copy the link and paste it into your wallet app&apos;s WalletConnect.
           </p>
         </>
       ) : (

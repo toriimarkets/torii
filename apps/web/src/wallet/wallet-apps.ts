@@ -1,16 +1,17 @@
 /**
- * The wallet apps the panel names on a phone, by name and with no logo, each opened by a link of its own, so that only
- * that app opens: a bare `wc:` link opens whichever app has claimed the scheme. Each link is the wallet's own:
+ * The wallet apps the panel names on a phone, by name and with no logo, each opened by a link of its own, and not by a
+ * bare `wc:` link, which opens whichever app has claimed that scheme. A universal link's host names its app in its
+ * association file; a scheme of the app's own is handed to the app that registered it. Each link is the wallet's own:
  *
  * - MetaMask: https://metamask.app.link/wc?uri=, the universal link that carries a WalletConnect link. The domain's
  *   apple-app-site-association gives every path to MetaMask's app.
  * - Coinbase Wallet: its docs give no link that carries a WalletConnect link. Its documented link,
  *   https://go.cb-w.com/dapp?cb_url=, opens this page in the app's own browser, where the wallet is in the page.
- * - Trust Wallet: its own scheme, trust://wc?uri=, which opens that app alone. Its universal link's host,
- *   link.trustwallet.com, serves no apple-app-site-association, so an iPhone takes that link to the browser; and its
- *   developer docs now redirect to its home page (30 November 2026). The form is WalletConnect's own for a wallet's
- *   scheme: `trust://wc?uri=` to pair, and `trust://wc?requestId=…&sessionTopic=…` before a later request. Not yet
- *   opened on a phone.
+ * - Trust Wallet: its own scheme, trust://wc?uri=, which a phone hands to the app that registered it. Its universal
+ *   link's host, link.trustwallet.com, serves no apple-app-site-association, so an iPhone takes that link to the
+ *   browser; and its developer docs now redirect to its home page (30 November 2026). The form is WalletConnect's own
+ *   for a wallet's scheme: `trust://wc?uri=` to pair, and `trust://wc?requestId=…&sessionTopic=…` before a later
+ *   request. Not yet opened on a phone.
  * - Rainbow: https://rnbwapp.com/wc?uri=, the universal link that carries a WalletConnect link. The domain's
  *   apple-app-site-association gives every path to Rainbow's app.
  *

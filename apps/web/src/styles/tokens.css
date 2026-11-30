@@ -1,25 +1,76 @@
 /*
- * Paper and vermilion.
+ * Design tokens: dark by default, light where the visitor chooses it.
  *
- * A sheet of paper, ink on it, and one mark in vermilion. Indigo is for what is onchain:
- * an address, a transaction, the band the contract holds. Everything else is a shade of the
- * paper or of the ink. There is no second accent, no gradient and no shadow that is not a
- * rule on paper.
+ * Neutral greys and white, and two colours: green and red, for buying and selling and for a price that rose or fell.
+ * Each has a shade for text and figures and a deeper one that a button is filled with, under white text. The brand's
+ * vermilion is the mark in the logo and the line under the tab that is open, and nothing else. Every text colour
+ * reaches WCAG AA on the page, on a panel and on a panel's well, and a control's border 3:1
+ * (`test/the-colours-reach-aa.test.ts`).
+ *
+ * The page is near black, a panel one shade lighter, and thin lines divide them. In the light theme panels are white on
+ * a light grey page. The stylesheets of the other pages read the roles under their first names: paper is the page, ink
+ * is the text.
  */
 :root {
-  --paper: #f5f0e6;
-  --paper-well: #ede6d7;
-  --paper-edge: #e0d7c3;
-  --ink: #1d1b18;
-  --ink-soft: #4d4840;
-  --ink-faint: #6f685c;
-  --rule: rgba(29, 27, 24, 0.18);
-  --rule-strong: rgba(29, 27, 24, 0.55);
-  --vermilion: #cf3a1b;
-  --indigo: #26356e;
+  color-scheme: dark;
 
-  --font-display: 'Newsreader Variable', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
-  --font-text: 'Schibsted Grotesk Variable', 'Helvetica Neue', Arial, sans-serif;
+  --ground: #0b0e11;
+  --panel: #15191e;
+  --well: #1e232a;
+  --edge: #2a3038;
+  --text: #eaecef;
+  --text-soft: #b0b8c4;
+  --text-faint: #8c95a1;
+  --line: rgba(234, 236, 239, 0.09);
+  --line-strong: rgba(234, 236, 239, 0.42);
+  --buy: #2ebd85;
+  --sell: #f75a66;
+  --buy-fill: #15815a;
+  --sell-fill: #d63447;
+  --on-fill: #ffffff;
+  --brand: #f0583f;
+  --backdrop: rgba(0, 0, 0, 0.6);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --ground: #eef0f3;
+  --panel: #ffffff;
+  --well: #f4f5f7;
+  --edge: #dde1e6;
+  --text: #12161c;
+  --text-soft: #46505d;
+  --text-faint: #626b77;
+  --line: rgba(18, 22, 28, 0.09);
+  --line-strong: rgba(18, 22, 28, 0.52);
+  --buy: #0b7d50;
+  --sell: #c7303f;
+  --buy-fill: #0b7d50;
+  --sell-fill: #c7303f;
+  --on-fill: #ffffff;
+  --brand: #cf3a1b;
+  --backdrop: rgba(18, 22, 28, 0.45);
+}
+
+:root {
+  /* The roles under the names the other stylesheets use. No accent stands for emphasis: it is the text's own colour. */
+  --paper: var(--ground);
+  --paper-well: var(--well);
+  --paper-edge: var(--edge);
+  --ink: var(--text);
+  --ink-soft: var(--text-soft);
+  --ink-faint: var(--text-faint);
+  --rule: var(--line);
+  --rule-strong: var(--line-strong);
+
+  /* A code to scan is dark on white in either theme: some scanners do not read one drawn light on dark. */
+  --qr-light: #ffffff;
+  --qr-dark: #000000;
+
+  /* One sans-serif everywhere: the system's own. */
+  --font-text: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: var(--font-text);
 
   /* A scale in steps of four. */
   --s1: 4px;

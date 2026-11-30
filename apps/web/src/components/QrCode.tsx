@@ -1,7 +1,7 @@
 import { create } from 'qrcode'
 import { useMemo } from 'react'
 
-/** The modules of a code, as one path of squares: ink on paper, with the quiet margin a scanner needs. */
+/** The modules of a code, as one path of squares: dark on white in either theme, with the quiet margin a scanner needs. */
 export function qrPath(value: string): { readonly size: number; readonly path: string } {
   const { modules } = create(value, { errorCorrectionLevel: 'M' })
   const parts: string[] = []

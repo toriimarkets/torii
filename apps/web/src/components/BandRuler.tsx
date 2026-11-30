@@ -36,17 +36,16 @@ export interface BandRulerProps {
    */
   readonly size?: RulerSize
   /**
-   * Whether the price is drawn in vermilion. A page has one mark in vermilion: where several
-   * rulers stand on one page, one of them carries it and the others draw the price in ink.
+   * Whether the price is the page's one emphasis, drawn bold and large: where several rulers
+   * stand on one page, one of them carries it and the others draw the price plainly.
    * Default: it is.
    */
   readonly accent?: boolean
   /**
    * The width of the box, in CSS pixels. The drawing is scaled to its box, so a figure is
-   * smaller than it is drawn where the box is narrower than the drawing: the price in
-   * vermilion is drawn large enough to be at least 19 px, bold, and so large text, which
-   * vermilion on paper is dark enough for. Undefined, or no width, as under a parent that is
-   * hidden: the box is taken as wide as the drawing.
+   * smaller than it is drawn where the box is narrower than the drawing: the emphasised price
+   * is drawn large enough to be at least 19 px, bold. Undefined, or no width, as under a
+   * parent that is hidden: the box is taken as wide as the drawing.
    */
   readonly boxWidth?: number | undefined
 }
@@ -56,7 +55,7 @@ export type RulerSize = 'full' | 'compact' | 'small'
 
 const H = 168
 const RULE_Y = 92
-/** The size of the price's figure, in CSS pixels at the least where it is in vermilion. */
+/** The size of the price's figure, in CSS pixels at the least where it is the page's emphasis. */
 const PRICE_SIZE = 19
 /** The length a tick is drawn at. Its height on the ruler is this, scaled. */
 const TICK = 24
@@ -247,7 +246,7 @@ export function BandRuler(props: BandRulerProps) {
             x2={at(nextHigh).x}
             y1={RULE_Y + 58}
             y2={RULE_Y + 58}
-            stroke="var(--indigo)"
+            stroke="var(--text-soft)"
             strokeWidth="1.5"
           />
           <line
@@ -255,7 +254,7 @@ export function BandRuler(props: BandRulerProps) {
             x2={at(nextLow).x}
             y1={RULE_Y + 53}
             y2={RULE_Y + 63}
-            stroke="var(--indigo)"
+            stroke="var(--text-soft)"
             strokeWidth="1.5"
           />
           <line
@@ -263,7 +262,7 @@ export function BandRuler(props: BandRulerProps) {
             x2={at(nextHigh).x}
             y1={RULE_Y + 53}
             y2={RULE_Y + 63}
-            stroke="var(--indigo)"
+            stroke="var(--text-soft)"
             strokeWidth="1.5"
           />
           <text
@@ -310,7 +309,7 @@ export function BandRuler(props: BandRulerProps) {
         </>
       )}
 
-      {/* The price. Where it is in vermilion, it is the one mark in vermilion on the screen. */}
+      {/* The price. Where it is the emphasis, it is the one emphasis on the screen. */}
       {live && (
         <g
           className={props.accent === false ? 'ruler-live ruler-live-ink' : 'ruler-live'}

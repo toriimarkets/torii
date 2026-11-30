@@ -1,45 +1,55 @@
 /*
- * The pages other than Trade: a sheet with a heading, a sentence, and sections under rules.
- *
- * No cards and no shadows. A section begins at a rule of ink, a row of a table ends at a
- * hairline, and whatever must stand out does so by weight or by one mark in vermilion.
+ * The pages other than Trade, in the same look as Trade: a heading and a line that says what the page shows, then
+ * panels a shade lighter than the page, divided by thin lines. What matters most on a page stands at its top. No
+ * shadows. Figures are tabular; green and red say up and down, buying and selling, and nothing else.
  */
 .page {
-  max-width: 1180px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: var(--s6) var(--s6) var(--s7);
+  padding: var(--s5) var(--s4) var(--s7);
+  font-size: 13px;
 }
 .page-head h1 {
-  font-size: clamp(1.9rem, 3.4vw, 2.6rem);
-  line-height: 1.05;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
 }
 .lede {
-  margin-top: var(--s3);
-  max-width: 68ch;
-  color: var(--ink-soft);
-  font-size: var(--text-l);
-  line-height: 1.4;
+  margin-top: var(--s1);
+  max-width: 80ch;
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.5;
 }
 .section {
-  margin-top: var(--s7);
+  margin-top: var(--s4);
+  padding: var(--s4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 .section-head {
-  padding-top: var(--s2);
-  border-top: 1.5px solid var(--ink);
-  margin-bottom: var(--s4);
+  margin-bottom: var(--s3);
 }
 .section-head h2 {
-  font-size: 1.35rem;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 .note {
-  margin-top: var(--s1);
-  max-width: 76ch;
-  color: var(--ink-soft);
-  font-size: var(--text-s);
+  margin-top: 2px;
+  max-width: 90ch;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .page p.plain {
-  max-width: 68ch;
+  max-width: 80ch;
   margin-top: var(--s3);
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /*
@@ -49,10 +59,10 @@
  */
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  column-gap: var(--s6);
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  column-gap: var(--s5);
   row-gap: 0;
-  margin: var(--s5) 0 0;
+  margin: var(--s4) 0 0;
 }
 .section .facts {
   margin-top: 0;
@@ -62,68 +72,66 @@
   grid-row: span 3;
   grid-template-rows: subgrid;
   row-gap: 2px;
-  padding-bottom: var(--s4);
+  padding-bottom: var(--s3);
 }
 .fact dt {
   align-self: end;
 }
 .fact dd {
   margin: 0;
-  font-size: var(--text-l);
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
 }
 /* The key figure of a page has a line of its own, and the others stand under it. */
 .fact-large {
   grid-column: 1 / -1;
 }
 .fact-large dd.num {
-  font-size: clamp(2rem, 4.4vw, 3.2rem);
-  font-weight: 500;
-  line-height: 1.05;
-  letter-spacing: -0.04em;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0;
 }
 .fact .nowrap {
   white-space: nowrap;
 }
 .fact dd.fact-note {
-  color: var(--ink-soft);
-  font-size: var(--text-s);
+  color: var(--text-soft);
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0;
 }
 .fact-large dd.fact-note {
-  max-width: 68ch;
-  margin-top: var(--s1);
+  max-width: 80ch;
+  margin-top: 2px;
 }
 
-/* A ledger: a table of hairlines under a rule of ink. */
+/* A table of figures: thin lines between rows, small grey headings. */
 .ledger {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-m);
+  font-size: 12px;
 }
 .ledger caption {
   caption-side: bottom;
   padding-top: var(--s2);
-  color: var(--ink-soft);
-  font-size: var(--text-s);
+  color: var(--text-faint);
+  font-size: 12px;
   text-align: left;
 }
 .ledger th {
-  padding: var(--s2) var(--s4) var(--s2) 0;
-  border-bottom: 1.5px solid var(--ink);
-  color: var(--ink-faint);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  padding: var(--s2) var(--s3) var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
   text-align: left;
-  text-transform: uppercase;
   vertical-align: bottom;
   white-space: nowrap;
 }
 .ledger td {
-  padding: 9px var(--s4) 9px 0;
-  border-bottom: 1px solid var(--rule);
+  padding: var(--s2) var(--s3) var(--s2) 0;
+  border-bottom: 1px solid var(--line);
   vertical-align: baseline;
 }
 .ledger th:last-child,
@@ -136,31 +144,43 @@
 .ledger .line {
   display: block;
 }
-/* A ledger of many columns lets its headings break, and closes up its columns, so that it fits a window of middling width. */
+/* A table of many columns lets its headings break, so that it fits a window of middling width. */
 .ledger.heads-wrap th {
   white-space: normal;
 }
-@media (max-width: 1100px) {
-  .ledger.heads-wrap th,
-  .ledger.heads-wrap td {
-    padding-right: var(--s3);
-  }
-}
-/* A row under the pointer is toned, as a ruler laid on a ledger. Not where there is no pointer. */
+/* A row under the pointer is toned. Not where there is no pointer. */
 @media (hover: hover) {
   .ledger tbody tr:hover {
-    background: var(--paper-well);
+    background: var(--well);
   }
 }
 .ledger .strong {
   font-weight: 600;
 }
 .ledger .soft {
-  color: var(--ink-soft);
+  color: var(--text-soft);
 }
 .ledger .apart {
-  border-left: 1px solid var(--rule-strong);
-  padding-left: var(--s4);
+  border-left: 1px solid var(--line-strong);
+  padding-left: var(--s3);
+}
+.ledger .up {
+  color: var(--buy);
+}
+.ledger .down {
+  color: var(--sell);
+}
+/* A row that leads to the symbol's Trade page. */
+.ledger .row-link {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+.ledger .row-link:hover {
+  text-decoration: underline;
 }
 
 /* How much of a budget is used. */
@@ -186,7 +206,7 @@
   background: var(--ink);
 }
 .meter-tick-accent {
-  background: var(--vermilion);
+  background: var(--text);
   width: 3px;
 }
 .metered {
@@ -222,7 +242,8 @@
   gap: var(--s2) var(--s3);
 }
 .block-head h3 {
-  font-size: 1.2rem;
+  font-size: 14px;
+  font-weight: 600;
 }
 .block .pairs {
   display: grid;
@@ -231,14 +252,12 @@
   margin: var(--s3) 0 0;
 }
 .pairs dt {
-  color: var(--ink-faint);
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--text-faint);
+  font-size: 12px;
 }
 .pairs dd {
   margin: 1px 0 0;
-  font-size: var(--text-m);
+  font-size: 13px;
 }
 .block-ruler {
   margin: 0;
@@ -252,7 +271,7 @@
 
 /*
  * What a position's margin lacks before a close, and the button that adds it. It stands out by
- * a rule of ink beside it and by weight, on the Trade page and on Portfolio alike.
+ * a bar beside it and by weight, on the Trade page and on Portfolio alike.
  */
 .top-up {
   margin-top: var(--s3);
@@ -273,7 +292,7 @@
   font-size: var(--text-s);
 }
 
-/* The one thing to do on a page: a form of one or two fields and one button of ink. */
+/* The one thing to do on a page: a form of one or two fields and one button. */
 .act {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
@@ -292,12 +311,12 @@
 }
 .act input[type='text'] {
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   padding: var(--s2) var(--s3);
-  background: transparent;
-  border: 1px solid var(--rule-strong);
-  border-radius: 0;
-  font-size: var(--text-l);
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-size: 14px;
 }
 .act-note {
   min-height: 1.4em;
@@ -342,16 +361,16 @@
   bottom: -8px;
   width: 3px;
   margin-left: -1.5px;
-  background: var(--vermilion);
+  background: var(--text);
   transition: left 900ms linear;
 }
-/* Text in vermilion is 19 px and bold: large text, for which vermilion on paper, at 4.33 to 1, is dark enough. */
+/* The time over the strip: the page's one emphasis, bold and 19 px. */
 .strip-now-label {
   position: absolute;
   top: -28px;
   left: 50%;
   transform: translateX(-50%);
-  color: var(--vermilion);
+  color: var(--text);
   font-size: 19px;
   font-weight: 700;
   line-height: 1;
@@ -425,7 +444,7 @@
   text-transform: uppercase;
 }
 .mark-now {
-  color: var(--vermilion);
+  color: var(--text);
   font-size: 19px;
   font-weight: 700;
 }
@@ -465,11 +484,55 @@
   .page {
     padding: var(--s5) var(--s4) var(--s7);
   }
-  .lede {
-    font-size: var(--text-m);
-  }
   .section {
-    margin-top: var(--s6);
+    margin-top: var(--s3);
+    padding: var(--s3);
+  }
+  /*
+   * The list of markets on a phone, as an exchange's: two lines a symbol, its name and price, then what it takes now and
+   * the two prices. The spread, the band and the leverage are on its Trade page.
+   */
+  .ledger.stacks.markets tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'name name price'
+      'now sell buy';
+    gap: 2px var(--s3);
+    padding: 10px 0;
+  }
+  .ledger.stacks.markets td {
+    display: block;
+    width: auto;
+    padding: 0;
+  }
+  .ledger.stacks.markets td::before {
+    content: none;
+  }
+  .ledger.stacks.markets .m-name {
+    grid-area: name;
+  }
+  .ledger.stacks.markets .m-price {
+    grid-area: price;
+    font-size: 14px;
+  }
+  .ledger.stacks.markets .m-now {
+    grid-area: now;
+    color: var(--text-faint);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: left;
+  }
+  .ledger.stacks.markets .m-sell {
+    grid-area: sell;
+  }
+  .ledger.stacks.markets .m-buy {
+    grid-area: buy;
+  }
+  .ledger.stacks.markets .m-spread,
+  .ledger.stacks.markets .m-band,
+  .ledger.stacks.markets .m-leverage {
+    display: none;
   }
   .facts,
   .act .facts {
@@ -512,11 +575,9 @@
   .ledger.stacks td::before {
     content: attr(data-label);
     flex: none;
-    color: var(--ink-faint);
-    font-size: var(--text-xs);
-    letter-spacing: 0.08em;
+    color: var(--text-faint);
+    font-size: 12px;
     text-align: left;
-    text-transform: uppercase;
   }
   .ledger.stacks td:first-child {
     display: block;

@@ -1,11 +1,9 @@
-import { BandRuler } from '../components/BandRuler.tsx'
 import { Page, Section } from '../components/Page.tsx'
-import { leverage, percent, price } from '../format.ts'
+import { leverage, price } from '../format.ts'
 import { nowOf } from '../now.ts'
 import { spreadText } from '../spread.ts'
 import { simTime } from '../time.ts'
-import type { ConfigView, SymbolsView, SymbolView, Wire } from '../types.ts'
-import { useRulerSize } from '../useRulerSize.ts'
+import type { ConfigView, SymbolsView, Wire } from '../types.ts'
 
 const STOCKS_MAY = {
   open: 'Open',
@@ -13,6 +11,12 @@ const STOCKS_MAY = {
   paused: 'No trading',
   closeOnly: 'Close only',
 } as const
+
+/** What a symbol's level says to a client: that it is near its daily limit, or locked at it. Below that, nothing. */
+const AT_THE_LIMIT: Readonly<Partial<Record<number, string>>> = {
+  2: 'Near its limit',
+  3: 'Locked at its limit',
+}
 
 const clock = (minute: number): string => {
   const inDay = minute % 1_440
@@ -23,29 +27,87 @@ const real = (seconds: number): string =>
   seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${Math.round(seconds)} s`
 
 /**
- * The Markets page: where the simulated day stands, what can be done in every symbol right
- * now, and the band of each stock.
+ * The Markets page, as an exchange's list of markets: every symbol in one table at the top, with its price, the two
+ * prices a client trades at and the spread, what it takes now, today's band and the most leverage; a symbol's name
+ * leads to its Trade page. Under it, the simulated day: its phases, the time of each, and what each lets a client do.
  */
 export function Markets(props: {
   readonly config: ConfigView
   readonly symbols: Wire<SymbolsView>
+  /** Goes to the Trade page with a symbol chosen. */
+  readonly onTrade: (symbolId: number) => void
 }) {
   const { config, symbols } = props
   const at = simTime(config, symbols.timeMs)
-  const day = config.phases.reduce((sum, phase) => sum + phase.seconds, 0)
-  const daySession = config.phases
-    .filter((phase) => phase.stocks === 'open' || phase.stocks === 'reduced')
-    .reduce((sum, phase) => sum + phase.seconds, 0)
-  const stocks = symbols.symbols.filter((symbol) => symbol.kind === 'stock')
   const phaseNow = config.phases.find((phase) => phase.id === symbols.phase)
   return (
-    <Page
-      title="Markets"
-      lede="Where the simulated day stands, what can be done in every symbol at this moment, and the band each stock may trade in today. Every price here is simulated."
-    >
+    <Page title="Markets" lede="Every price here is simulated, in simulated Tokyo time.">
+      <Section title="All symbols">
+        <table className="ledger stacks heads-wrap markets">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th className="r">Price</th>
+              <th className="r">Sell</th>
+              <th className="r">Buy</th>
+              <th className="r">Spread</th>
+              <th>Now</th>
+              <th className="r">Today&apos;s band</th>
+              <th className="r">Most leverage, long / short</th>
+            </tr>
+          </thead>
+          <tbody>
+            {symbols.symbols.map((symbol) => {
+              const now = nowOf(symbol)
+              const limit = now.can === 'frozen' ? undefined : AT_THE_LIMIT[symbol.stress]
+              return (
+                <tr key={symbol.id}>
+                  <td data-label="Symbol" className="m-name">
+                    <button
+                      type="button"
+                      className="row-link"
+                      onClick={() => {
+                        props.onTrade(symbol.id)
+                      }}
+                    >
+                      {symbol.name}
+                    </button>{' '}
+                    <span className="num soft">{symbol.code}</span>
+                  </td>
+                  <td data-label="Price" className="r num strong m-price">
+                    {price(symbol.mark, symbol.kind)}
+                  </td>
+                  <td data-label="Sell" className="r num down m-sell">
+                    {price(symbol.bid, symbol.kind)}
+                  </td>
+                  <td data-label="Buy" className="r num up m-buy">
+                    {price(symbol.ask, symbol.kind)}
+                  </td>
+                  <td data-label="Spread" className="r num m-spread">
+                    {spreadText(symbol.bid, symbol.ask, symbol.kind)}
+                  </td>
+                  <td data-label="Now" className={now.can === 'open' ? 'm-now' : 'm-now strong'}>
+                    {now.label}
+                    {limit !== undefined && <span className="soft">, {limit.toLowerCase()}</span>}
+                  </td>
+                  <td data-label="Today's band" className="r num m-band">
+                    {price(symbol.band.low, symbol.kind)} – {price(symbol.band.high, symbol.kind)}
+                  </td>
+                  <td data-label="Most leverage, long / short" className="r num m-leverage">
+                    {symbol.maxLeverageX100
+                      ? `${leverage(symbol.maxLeverageX100.long)} / ${leverage(symbol.maxLeverageX100.short)}`
+                      : '—'}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </Section>
+
       <Section
         title={`Simulated day ${symbols.day}`}
-        note={`One simulated Tokyo trading day takes ${Math.round(config.daySeconds / 60)} minutes of real time. The strip is the day, and each phase is as wide as the real time it takes.`}
+        note={`One simulated trading day takes ${Math.round(config.daySeconds / 60)} minutes of real time.`}
       >
         <figure className="strip">
           <div
@@ -118,113 +180,7 @@ export function Markets(props: {
             ))}
           </tbody>
         </table>
-        <p className="plain">
-          A stock position can be opened in the day session only, which is the first{' '}
-          {percent(Math.round((daySession * 10_000) / day), 0)} of the day. The contracts work that
-          out from the time of the block, so nobody has to switch it. At night a stock position can
-          be closed and not opened, and in the minute after the close stocks do not trade.
-        </p>
-      </Section>
-
-      <Section
-        title="Every symbol"
-        note="What you can do in each symbol right now: open and close, close only, or nothing."
-      >
-        <table className="ledger stacks heads-wrap">
-          <thead>
-            <tr>
-              <th>Symbol</th>
-              <th>Now</th>
-              <th className="r">Reference price</th>
-              <th className="r" title="What the desk buys at">
-                You sell at
-              </th>
-              <th className="r" title="What the desk sells at">
-                You buy at
-              </th>
-              <th className="r">Spread</th>
-              <th className="r">Limit used</th>
-              <th className="r">Most leverage, long</th>
-              <th className="r">Short</th>
-            </tr>
-          </thead>
-          <tbody>
-            {symbols.symbols.map((symbol) => {
-              const now = nowOf(symbol)
-              return (
-                <tr key={symbol.id}>
-                  <td data-label="Symbol">
-                    <span className="num soft">{symbol.code}</span> {symbol.name}
-                  </td>
-                  <td data-label="Now" className={now.can === 'open' ? undefined : 'strong'}>
-                    {now.label}
-                  </td>
-                  <td data-label="Reference price" className="r num">
-                    {price(symbol.mark, symbol.kind)}
-                  </td>
-                  <td data-label="You sell at" className="r num">
-                    {price(symbol.bid, symbol.kind)}
-                  </td>
-                  <td data-label="You buy at" className="r num">
-                    {price(symbol.ask, symbol.kind)}
-                  </td>
-                  <td data-label="Spread" className="r num">
-                    {spreadText(symbol.bid, symbol.ask, symbol.kind)}
-                  </td>
-                  <td data-label="Limit used" className="r num">
-                    {symbol.kind === 'stock'
-                      ? `${percent(symbol.limitUsedBps, 0)}${symbol.limitSide ? ` ${symbol.limitSide}` : ''}`
-                      : ''}
-                  </td>
-                  <td data-label="Most leverage, long" className="r num">
-                    {symbol.maxLeverageX100 ? leverage(symbol.maxLeverageX100.long) : '—'}
-                  </td>
-                  <td data-label="Most leverage, short" className="r num">
-                    {symbol.maxLeverageX100 ? leverage(symbol.maxLeverageX100.short) : '—'}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </Section>
-
-      <Section
-        title="The band of each stock"
-        note="From limit down to limit up for the day, held onchain, with the price on it. A second line under a ruler is tomorrow's band, once it is announced."
-      >
-        <div className="rulers">
-          {stocks.map((symbol) => (
-            <StockRuler key={symbol.id} symbol={symbol} />
-          ))}
-        </div>
       </Section>
     </Page>
-  )
-}
-
-function StockRuler(props: { readonly symbol: Wire<SymbolView> }) {
-  const { symbol } = props
-  const [ref, wide] = useRulerSize<HTMLElement>()
-  const now = nowOf(symbol)
-  return (
-    <figure ref={ref}>
-      <figcaption>
-        <strong>{symbol.name}</strong>
-        <span className="label">{now.label}</span>
-      </figcaption>
-      <BandRuler
-        size={wide === 'full' ? 'compact' : wide}
-        accent={false}
-        kind={symbol.kind}
-        low={BigInt(symbol.band.low)}
-        high={BigInt(symbol.band.high)}
-        price={symbol.mark === null ? null : BigInt(symbol.mark)}
-        nextLow={BigInt(symbol.band.nextLow)}
-        nextHigh={BigInt(symbol.band.nextHigh)}
-        day={symbol.band.day}
-        lock={symbol.lock}
-      />
-    </figure>
   )
 }

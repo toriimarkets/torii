@@ -36,13 +36,21 @@ a {
   color: inherit;
 }
 
-/* Whatever is onchain is indigo: an address, a transaction, a statement's hash. */
+/* Whatever is onchain, an address, a transaction, a statement's hash, is set in the softer grey. */
 .onchain {
-  color: var(--indigo);
+  color: var(--text-soft);
 }
 a.onchain {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+
+/* A figure that rose, or a buy; one that fell, or a sell. Green and red say nothing else. */
+.up {
+  color: var(--buy);
+}
+.down {
+  color: var(--sell);
 }
 
 /* Every number sits in a column of its own width. */
@@ -58,12 +66,10 @@ a.onchain {
   white-space: nowrap;
 }
 
-/* A small label above a figure, set like the heading of a ledger column. */
+/* A small grey label above a figure. */
 .label {
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
+  font-size: 12px;
+  color: var(--text-faint);
 }
 
 button,

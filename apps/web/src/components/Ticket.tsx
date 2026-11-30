@@ -14,8 +14,11 @@ import {
 import { largestSize, noPriceLine } from '../largest.ts'
 import { openingWhy } from '../now.ts'
 import { STOCKS_OPEN_AT } from '../opens.ts'
+import { offerOf, onceLine, startNote, stepAction, type Step } from '../first-steps.ts'
+import { spreadText } from '../spread.ts'
 import { orderFigures, usedUpWords } from '../ticket-math.ts'
 import type { AccountView, SymbolView, Wire } from '../types.ts'
+import { InfoTip } from './InfoTip.tsx'
 
 /** What the ticket hands over when its button is pressed. */
 export interface TicketOrder {
@@ -27,47 +30,49 @@ export interface TicketOrder {
   readonly levels: { readonly takeProfit: bigint | null; readonly stopLoss: bigint | null } | null
 }
 
-/** What the ticket shows on the band ruler before the order is sent: where its margin would be used up. */
+/** What the ticket shows before the order is sent: where its margin would be used up. */
 export interface TicketPreview {
   readonly price: bigint
   readonly isLong: boolean
 }
 
-/**
- * What stands between the visitor and an order, in the order it is dealt with. `start`: the session, and before an
- * account's first position its declaration, which the session's key signs: one signature of the wallet's for both.
- * Null: nothing does.
- */
-export type Step = 'connect' | 'collateral' | 'start' | null
+export type { Step } from '../first-steps.ts'
 
-/** A side and a size that the quote panel hands the ticket: a line of it was chosen. */
+/** A side, and a size if one is named, that the page hands the ticket: the phone's Buy or Sell was tapped. */
 export interface TicketPick {
   readonly isBuy: boolean
-  readonly size: bigint
-  /** Counts the choices, so that choosing the same line again is a choice too. */
+  readonly size?: bigint
+  /** Counts the choices, so that choosing the same side again is a choice too. */
   readonly seq: number
 }
 
 const SLIPPAGES = [10, 30, 50, 100] as const
 
 /**
- * The order ticket.
- *
- * A market order: one side, one size, one leverage, and one button. The leverage stops at what the margin rule
- * allows at this price, and says so. Under it the ticket states in figures what the order means before anything is
- * signed: its value, the margin it posts, the worst price it accepts, and the price at which that margin is used up.
- * A take profit and a stop loss can come with it: once the order is filled, the wallet signs a request to close for a
- * day, and the desk sends it when its price reaches either level.
+ * The order ticket, as an exchange's: the two prices to sell and to buy at, with the spread between them, which choose
+ * the side; the size; the leverage; a take profit and a stop loss, folded away until asked for; the margin, the fee and
+ * where the margin runs out; and one button. A market order: it fills at the price of its moment, never worse than the
+ * slippage allows.
  */
 export function Ticket(props: {
   readonly symbol: Wire<SymbolView>
   /** The desk's prices for the size on the ticket. Null: none shown. */
   readonly bid: bigint | null
   readonly ask: bigint | null
+  /** The two prices the ticket shows to choose a side by: those of the size on it, or of the smallest it quotes. */
+  readonly shownBid: bigint | null
+  readonly shownAsk: bigint | null
+  /** Why the spread is wider than usual right now, in a line. Null: it is not. */
+  readonly wider: string | null
   /** USD/JPY, to say amounts in collateral. */
   readonly fxMark: bigint | null
   readonly account: Wire<AccountView> | undefined
+  /** The next thing that stands between the visitor and an order, which the button says and does. */
   readonly step: Step
+  /** The network the desk's contracts are on, which a wallet elsewhere is asked to switch to. */
+  readonly deskChainId: number
+  /** What the faucet gives an address once, as the button's line says it: "5,000". */
+  readonly faucetAmount: string
   /** Whether the account still declares, at its start: the box must be ticked before the wallet signs. */
   readonly declares: boolean
   /** What the step's button does, and whether it is under way. */
@@ -75,16 +80,17 @@ export function Ticket(props: {
   readonly busy: boolean
   /** What is under way, if more can be said of it than that something is. */
   readonly busyText?: string
-  /** A line of the quote panel that was chosen. */
+  /** A side that the page chose for the ticket. */
   readonly pick?: TicketPick | null
   /** While a stock is shut for the night: real minutes until it opens. Null: it is not. */
   readonly opensIn: number | null
   /** The phase of the simulated day, as the open API names it: a size with no price says when it has one. */
   readonly phase?: string
-  /** Start here is open above: its button is the screen's one primary button, and the ticket's is drawn in outline. */
-  readonly second?: boolean
+  /** Is handed the ticket's button, or what stands in its place at night: the page watches whether it is on screen. */
+  readonly actionRef?: (element: HTMLElement | null) => void
   readonly onSize: (size: bigint | null) => void
-  readonly onPreview: (preview: TicketPreview | null) => void
+  /** Is told where the order's margin would run out, for whatever shows it beside the ticket. */
+  readonly onPreview?: (preview: TicketPreview | null) => void
   readonly onOrder: (order: TicketOrder) => void
   /** Why the last thing the ticket tried did not work, in a sentence. */
   readonly problem: string | null
@@ -95,6 +101,7 @@ export function Ticket(props: {
   const [sizeText, setSizeText] = useState(() => symbol.quoteSizes[0] ?? symbol.sizeStep)
   const [leverageX100, setLeverageX100] = useState(200)
   const [slippageBps, setSlippageBps] = useState(30)
+  const [levelsOpen, setLevelsOpen] = useState(false)
   const [takeProfitText, setTakeProfitText] = useState('')
   const [stopLossText, setStopLossText] = useState('')
   /** Whether the visitor has ticked the declaration, before the account's first position. */
@@ -104,12 +111,12 @@ export function Ticket(props: {
   useEffect(() => {
     setSizeText(symbol.quoteSizes[0] ?? symbol.sizeStep)
   }, [symbol.id, symbol.quoteSizes, symbol.sizeStep])
-  // A line of the quote panel: its side and its size.
+  // A side the page chose, and its size if it named one.
   const { pick } = props
   useEffect(() => {
     if (!pick) return
     setIsBuy(pick.isBuy)
-    setSizeText(pick.size.toString())
+    if (pick.size !== undefined) setSizeText(pick.size.toString())
   }, [pick])
 
   const step = BigInt(symbol.sizeStep)
@@ -136,10 +143,9 @@ export function Ticket(props: {
     fxMark: props.fxMark,
     account,
   })
-  const { maxX100, chosenX100, marginBps, worstPrice, notional, margin, carriedBps, usedUpAt } =
-    figures
+  const { maxX100, chosenX100, marginBps, worstPrice, margin, carriedBps, usedUpAt } = figures
   useEffect(() => {
-    onPreview(usedUpAt === null || size === null ? null : { price: usedUpAt, isLong: isBuy })
+    onPreview?.(usedUpAt === null || size === null ? null : { price: usedUpAt, isLong: isBuy })
   }, [usedUpAt, size, isBuy, onPreview])
 
   // The levels: a take profit beyond the price on the position's side, a stop loss short of it, both in the band.
@@ -171,9 +177,6 @@ export function Ticket(props: {
   })()
 
   const available = account ? BigInt(account.available) : null
-  // What the desk has locked for an order in this symbol that it is hedging right now: the most margin a fill of it
-  // can need. It shows for the second or two of the hedge, and until the lock is given back if no fill came.
-  const setAside = account?.lockedForOrders.find((one) => one.symbolId === symbol.id)
   const short = margin !== null && available !== null && margin > available
   const closed = !symbol.opening.open
   // The largest size the desk quotes on this side right now: above it there is no price, and the ticket says why.
@@ -194,17 +197,28 @@ export function Ticket(props: {
                 : levelWhy
       : null
   const name = unitOf(symbol.kind, size !== 1n)
+  // The collateral: the faucet's grant, or a deposit of what the wallet holds. An address that has had the grant and
+  // whose wallet holds none has nothing to get here: the button says "Insufficient balance" over the faucet's line,
+  // and cannot be pressed.
+  const offer = offerOf(account)
+  const nothingToGet = props.step === 'collateral' && account !== undefined && offer === null
   const action =
-    props.step === 'connect'
-      ? 'Connect a wallet to trade'
-      : props.step === 'collateral'
-        ? 'Get 5,000 test collateral'
-        : props.step === 'start'
-          ? 'Sign once to start'
-          : `${isBuy ? 'Buy' : 'Sell'} ${size === null ? '' : whole(size)} ${name}`
+    props.step === null
+      ? `${isBuy ? 'Buy' : 'Sell'} ${size === null ? '' : whole(size)} ${name}`
+      : nothingToGet
+        ? 'Insufficient balance'
+        : stepAction(props.step, props.deskChainId, offer ?? 'get')
   // At night a stock takes no opening: the ticket says when it opens in place of its button.
   const shutForTheNight = props.step === null && props.opensIn !== null && closed
   const withLevels = takeProfit !== null || stopLoss !== null
+  const note =
+    props.problem !== null
+      ? null
+      : shutForTheNight
+        ? 'A position in it can still be closed.'
+        : nothingToGet
+          ? onceLine(props.faucetAmount)
+          : (why ?? (props.step === 'start' ? startNote(props.declares) : null))
 
   return (
     <form
@@ -227,25 +241,9 @@ export function Ticket(props: {
         })
       }}
     >
-      <div className="ticket-tabs" role="tablist" aria-label="Order type">
-        <span role="tab" aria-selected="true" className="ticket-tab">
-          Market
-        </span>
-      </div>
-      <fieldset className="side">
+      <fieldset className="t-sides">
         <legend className="visually-hidden">Side</legend>
-        <label>
-          <input
-            type="radio"
-            name={`${ids}-side`}
-            checked={isBuy}
-            onChange={() => {
-              setIsBuy(true)
-            }}
-          />
-          <span>Buy</span>
-        </label>
-        <label>
+        <label className="t-side t-sell">
           <input
             type="radio"
             name={`${ids}-side`}
@@ -254,14 +252,37 @@ export function Ticket(props: {
               setIsBuy(false)
             }}
           />
-          <span>Sell</span>
+          <span className="t-side-name">Sell</span>
+          <span className="t-side-price num">{price(props.shownBid, symbol.kind)}</span>
+        </label>
+        <p className="t-spread">
+          <span className="t-spread-label">Spread</span>
+          <span className="t-spread-figures num">
+            {spreadText(props.shownBid, props.shownAsk, symbol.kind)}
+          </span>
+          {props.wider !== null && (
+            <InfoTip label="Why the spread is wider now">{props.wider}</InfoTip>
+          )}
+        </p>
+        <label className="t-side t-buy">
+          <input
+            type="radio"
+            name={`${ids}-side`}
+            checked={isBuy}
+            onChange={() => {
+              setIsBuy(true)
+            }}
+          />
+          <span className="t-side-name">Buy</span>
+          <span className="t-side-price num">{price(props.shownAsk, symbol.kind)}</span>
         </label>
       </fieldset>
 
-      <div className="field">
-        <label htmlFor={`${ids}-size`} className="label">
-          Size, in {unitOf(symbol.kind, true)}
-        </label>
+      <div className="t-field">
+        <div className="t-row">
+          <label htmlFor={`${ids}-size`}>Size</label>
+          <span className="t-faint">{unitOf(symbol.kind, true)}</span>
+        </div>
         <div className="stepper">
           <button
             type="button"
@@ -311,163 +332,163 @@ export function Ticket(props: {
         </div>
       </div>
 
-      <div className="field">
-        <label htmlFor={`${ids}-leverage`} className="label">
-          Leverage
-        </label>
-        <div className="leverage">
-          <input
-            id={`${ids}-leverage`}
-            type="range"
-            min={100}
-            max={maxX100 ?? 100}
-            step={1}
-            value={chosenX100}
-            disabled={maxX100 === null}
-            aria-valuetext={`${(chosenX100 / 100).toFixed(2)} times`}
-            onChange={(event) => {
-              setLeverageX100(Number(event.target.value))
-            }}
-          />
-          <output htmlFor={`${ids}-leverage`} className="num">
+      <div className="t-field">
+        <div className="t-row">
+          <label htmlFor={`${ids}-leverage`}>Leverage</label>
+          <output htmlFor={`${ids}-leverage`} className="t-value num">
             {showLeverage(BigInt(chosenX100))}
           </output>
         </div>
+        <input
+          id={`${ids}-leverage`}
+          type="range"
+          min={100}
+          max={maxX100 ?? 100}
+          step={1}
+          value={chosenX100}
+          disabled={maxX100 === null}
+          aria-valuetext={`${(chosenX100 / 100).toFixed(2)} times`}
+          onChange={(event) => {
+            setLeverageX100(Number(event.target.value))
+          }}
+        />
+        <div className="t-row t-faint">
+          <span>1.00×</span>
+          {maxX100 === null ? (
+            <span>No price, so no leverage</span>
+          ) : (
+            <button
+              type="button"
+              className="t-max num"
+              onClick={() => {
+                setLeverageX100(maxX100)
+              }}
+            >
+              Max {showLeverage(BigInt(maxX100))}
+            </button>
+          )}
+        </div>
         {figures.byLeast && (
-          <p className="hint">
-            A position carries margin of at least{' '}
-            <span className="num">{usd(BigInt(symbol.leastMargin))}</span>, whatever its size. This
-            order posts <span className="num">{usd(figures.missing)}</span> to reach it:{' '}
+          <p className="t-hint">
+            A position carries at least{' '}
+            <span className="num">{usd(BigInt(symbol.leastMargin))}</span> of margin: this order
+            posts <span className="num">{usd(figures.missing)}</span> more, so{' '}
             <span className="num">
               {showLeverage((10_000n * 100n) / (carriedBps > 0n ? carriedBps : 1n))}
             </span>
-            , not <span className="num">{showLeverage(BigInt(chosenX100))}</span>.
+            .
           </p>
         )}
-        <p className="hint">
-          {maxX100 === null ? (
-            'No price, so no leverage to offer.'
-          ) : (
-            <>
-              The margin rule allows up to{' '}
-              <span className="num">{showLeverage(BigInt(maxX100))}</span> at this price.{' '}
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  setLeverageX100(maxX100)
-                }}
-              >
-                Use the most
-              </button>
-            </>
-          )}
-        </p>
       </div>
 
-      <div className="field">
-        <label htmlFor={`${ids}-slippage`} className="label">
-          Max slippage
-        </label>
-        <select
-          id={`${ids}-slippage`}
-          value={slippageBps}
-          onChange={(event) => {
-            setSlippageBps(Number(event.target.value))
+      <div className="t-row t-slippage">
+        <label htmlFor={`${ids}-slippage`}>Max slippage</label>
+        <span className="t-slippage-end">
+          <span className="t-faint num">
+            {worstPrice === null ? '' : `${isBuy ? '≤' : '≥'} ${price(worstPrice, symbol.kind)}`}
+          </span>
+          <select
+            id={`${ids}-slippage`}
+            value={slippageBps}
+            onChange={(event) => {
+              setSlippageBps(Number(event.target.value))
+            }}
+          >
+            {SLIPPAGES.map((bps) => (
+              <option key={bps} value={bps}>
+                {percent(bps)}
+              </option>
+            ))}
+          </select>
+        </span>
+      </div>
+
+      <div className="t-fold">
+        <button
+          type="button"
+          className="t-fold-head"
+          aria-expanded={levelsOpen}
+          aria-controls={`${ids}-levels`}
+          onClick={() => {
+            setLevelsOpen((was) => !was)
           }}
         >
-          {SLIPPAGES.map((bps) => (
-            <option key={bps} value={bps}>
-              {percent(bps)}
-            </option>
-          ))}
-        </select>
-        <p className="hint">
-          How far past the price shown your fill may be, if the price moves before the desk fills.
-          Never further: past it, the order is not filled.
-        </p>
-      </div>
-
-      <fieldset className="field levels-field">
-        <legend className="label">Take profit and stop loss, optional</legend>
-        <div className="levels-inputs">
-          <label>
-            <span className="hint">Take profit</span>
-            <input
-              className="num"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder="—"
-              value={takeProfitText}
-              aria-invalid={takeProfitText !== '' && takeProfit === null}
-              onChange={(event) => {
-                setTakeProfitText(event.target.value.replace(/[^\d.,]/g, ''))
-              }}
-              onBlur={() => {
-                setTakeProfitText(tidiedLevel(takeProfitText, symbol.kind))
-              }}
-            />
-          </label>
-          <label>
-            <span className="hint">Stop loss</span>
-            <input
-              className="num"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder="—"
-              value={stopLossText}
-              aria-invalid={stopLossText !== '' && stopLoss === null}
-              onChange={(event) => {
-                setStopLossText(event.target.value.replace(/[^\d.,]/g, ''))
-              }}
-              onBlur={() => {
-                setStopLossText(tidiedLevel(stopLossText, symbol.kind))
-              }}
-            />
-          </label>
-        </div>
-        <p className="hint">
-          When the desk's price reaches either, the desk closes the whole position at its price at
-          that moment, usually within a minute: not at the level itself. Once the order is filled,
-          your wallet signs once for this, and it lasts 24 hours.
-        </p>
-      </fieldset>
-
-      <dl className="figures">
-        <div>
-          <dt>{isBuy ? 'You buy at' : 'You sell at'}</dt>
-          <dd className="num">{price(shown, symbol.kind)}</dd>
-        </div>
-        <div>
-          <dt>Never filled past</dt>
-          <dd className="num">{price(worstPrice, symbol.kind)}</dd>
-        </div>
-        <div>
-          <dt>Value</dt>
-          <dd className="num">{usd(notional)}</dd>
-        </div>
-        <div>
-          <dt>Margin runs out at</dt>
-          <dd className="num">{price(usedUpAt, symbol.kind)}</dd>
-        </div>
-        <div>
-          <dt>Free collateral</dt>
-          <dd className="num">{usd(available)}</dd>
-        </div>
-        {setAside !== undefined && (
-          <div>
-            <dt>Margin held for your order</dt>
-            <dd className="num">{usd(BigInt(setAside.amount))}</dd>
+          <span>Take profit / Stop loss</span>
+          <span className="t-faint num">
+            {withLevels
+              ? `${takeProfit === null ? '—' : price(takeProfit, symbol.kind)} / ${
+                  stopLoss === null ? '—' : price(stopLoss, symbol.kind)
+                }`
+              : 'Off'}
+          </span>
+        </button>
+        {levelsOpen && (
+          <div className="t-fold-body" id={`${ids}-levels`}>
+            <div className="levels-inputs">
+              <label>
+                <span className="t-faint">Take profit</span>
+                <input
+                  className="num"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="—"
+                  value={takeProfitText}
+                  aria-invalid={takeProfitText !== '' && takeProfit === null}
+                  onChange={(event) => {
+                    setTakeProfitText(event.target.value.replace(/[^\d.,]/g, ''))
+                  }}
+                  onBlur={() => {
+                    setTakeProfitText(tidiedLevel(takeProfitText, symbol.kind))
+                  }}
+                />
+              </label>
+              <label>
+                <span className="t-faint">Stop loss</span>
+                <input
+                  className="num"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="—"
+                  value={stopLossText}
+                  aria-invalid={stopLossText !== '' && stopLoss === null}
+                  onChange={(event) => {
+                    setStopLossText(event.target.value.replace(/[^\d.,]/g, ''))
+                  }}
+                  onBlur={() => {
+                    setStopLossText(tidiedLevel(stopLossText, symbol.kind))
+                  }}
+                />
+              </label>
+            </div>
+            <p className="t-hint">
+              At either level the desk closes the whole position at its price then, usually within a
+              minute. Your wallet signs once after the fill; the levels last 24 hours.
+            </p>
           </div>
         )}
-        <div className="total">
-          <dt>Margin you post, {percent(carriedBps)}</dt>
+      </div>
+
+      <dl className="t-summary">
+        <div>
+          <dt>Margin</dt>
           <dd className="num">{usd(margin)}</dd>
         </div>
+        <div>
+          <dt>
+            Fee <InfoTip label="About the fee">No fee: the price includes the spread.</InfoTip>
+          </dt>
+          <dd className="num">{usd(0n)}</dd>
+        </div>
+        <div>
+          <dt>
+            Margin runs out at{' '}
+            {usedUpAt !== null && (
+              <InfoTip label="About this price">{usedUpWords(usedUpAt, symbol)}</InfoTip>
+            )}
+          </dt>
+          <dd className="num">{price(usedUpAt, symbol.kind)}</dd>
+        </div>
       </dl>
-      {props.step === null && usedUpAt !== null && size !== null && (
-        <p className="hint">{usedUpWords(usedUpAt, symbol)}</p>
-      )}
 
       {props.step === 'start' && props.declares && (
         <label className="declaration">
@@ -482,15 +503,17 @@ export function Ticket(props: {
         </label>
       )}
       {shutForTheNight ? (
-        <p className="opens-at" role="status">
+        <p className="opens-at" role="status" ref={props.actionRef}>
           Opens at {STOCKS_OPEN_AT}, in about <span className="num">{props.opensIn}</span> min
         </p>
       ) : (
         <button
           type="submit"
-          className={props.second ? 'primary second' : 'primary'}
+          ref={props.actionRef}
+          className={`t-submit${props.step === null ? (isBuy ? ' buy' : ' sell') : ''}`}
           disabled={
             props.busy ||
+            nothingToGet ||
             (props.step === null && why !== null) ||
             (props.step === 'start' && props.declares && !declared)
           }
@@ -498,22 +521,14 @@ export function Ticket(props: {
           {props.busy ? (props.busyText ?? 'Working…') : action}
         </button>
       )}
+      {/* Always there, so that what it comes to say is read out: empty, it takes no room. */}
       <p className="ticket-note" role="status">
-        {props.problem !== null ? (
-          <ProblemNote text={props.problem} />
-        ) : (
-          ((shutForTheNight ? 'A position in it can still be closed, under the price.' : why) ??
-          (props.step === null
-            ? withLevels
-              ? 'One click, and then your wallet signs once for the levels.'
-              : 'One click. Your session key signs, and you pay no gas.'
-            : stepNote(props.step, props.declares)))
-        )}
+        {props.problem !== null ? <ProblemNote text={props.problem} /> : note}
       </p>
       {over && (
         <button
           type="button"
-          className="quiet set-largest"
+          className="quiet small set-largest"
           onClick={() => {
             setSizeText(largest.toString())
           }}
@@ -523,14 +538,4 @@ export function Ticket(props: {
       )}
     </form>
   )
-}
-
-function stepNote(step: Exclude<Step, null>, declares: boolean): string {
-  if (step === 'connect') return 'You sign. You never send a transaction and never pay gas.'
-  if (step === 'start') {
-    return declares
-      ? 'Your wallet signs once, for a key that lives in this tab for an hour and may place orders of up to 250,000 each. The key then signs your declaration, which the desk keeps with your wallet address and the time.'
-      : 'Your wallet signs for a key that lives in this tab for an hour and may place orders of up to 250,000 each.'
-  }
-  return 'The faucet gives an address 5,000 test collateral once. Your wallet signs a permit, and the desk deposits it for you, with no gas to pay.'
 }

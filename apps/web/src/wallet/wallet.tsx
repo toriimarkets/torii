@@ -32,6 +32,7 @@ import { endSession, endSessionsWhenTheWalletLeaves, notRetired, type Ended } fr
 import { forgetThePickedApp, openThePickedApp } from './wallet-apps.ts'
 import {
   holdsNot,
+  walletOnChain,
   walletSignMessage,
   walletSignTypedData,
   type Holds,
@@ -103,6 +104,10 @@ export interface Wallet {
   /** Signs a personal message (EIP-191). */
   readonly signMessage: (message: string) => Promise<Hex>
   readonly connecting: boolean
+  /** The network the wallet says it stands on. Undefined: no wallet, or it has not said. */
+  readonly chainId: number | undefined
+  /** Asks the wallet to move to a network the page signs on, and to add it if it does not know it. */
+  readonly switchChain: (chainId: number) => Promise<void>
 }
 
 const local = {
@@ -436,10 +441,18 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       signTypedData: sign,
       signMessage: signText,
       connecting: isPending,
+      // The tab's own test wallet stands on the local chain, which is the one it signs on.
+      chainId: burner ? local.id : connection.chainId,
+      switchChain: async (chainId: number) => {
+        if (burner) return
+        await walletOnChain(await providerOf(), chainId, CHAINS)
+      },
     }
   }, [
     burner,
     connection.address,
+    connection.chainId,
+    providerOf,
     connectors,
     connect,
     disconnect,

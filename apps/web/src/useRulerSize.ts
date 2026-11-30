@@ -11,7 +11,7 @@ const sizeFor = (width: number): RulerSize =>
  *
  * The first value is a ref for the element the ruler sits in. Its width is taken when the
  * element is put on the page, before anything is painted, and followed from then on: the
- * third value, in CSS pixels, which the ruler draws its vermilion figure by.
+ * third value, in CSS pixels, which the ruler draws its emphasised figure by.
  */
 export function useRulerSize<T extends HTMLElement>(): [
   RefCallback<T>,

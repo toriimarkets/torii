@@ -6,7 +6,7 @@ const explorer = (chainId: number): string | null =>
 
 /**
  * A transaction, shortened, as a link to the explorer where there is one. What is onchain
- * is set in indigo on every page.
+ * is set in the softer grey on every page.
  */
 export function Tx(props: { readonly chainId: number; readonly hash: string | null }) {
   if (props.hash === null) return <span className="faint">not known</span>

@@ -1,44 +1,33 @@
-import { ApiError, hashQuote, signerOf } from '@desk/sdk/client'
-import { domainOf } from '@desk/stack/client'
+import { ApiError } from '@desk/sdk/client'
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccountView, useHere, useQuotes } from '../api/hooks.ts'
-import { BandRuler } from '../components/BandRuler.tsx'
-import { BudgetCut } from '../components/BudgetCut.tsx'
-import { Levels } from '../components/Levels.tsx'
+import { InfoTip } from '../components/InfoTip.tsx'
 import { PriceChart } from '../components/PriceChart.tsx'
-import { QuoteBoard } from '../components/QuoteBoard.tsx'
 import { Receipt } from '../components/Receipt.tsx'
-import { StartHere, type FirstOrder } from '../components/StartHere.tsx'
 import { SymbolList } from '../components/SymbolList.tsx'
-import {
-  Ticket,
-  type Step,
-  type TicketOrder,
-  type TicketPick,
-  type TicketPreview,
-} from '../components/Ticket.tsx'
-import { TopUp } from '../components/TopUp.tsx'
-import { price, unitOf, usd, whole } from '../format.ts'
-import { largestSize, noPriceLine } from '../largest.ts'
+import { Ticket, type Step, type TicketOrder, type TicketPick } from '../components/Ticket.tsx'
+import { TradePanels, type InFlight } from '../components/TradePanels.tsx'
+import { stepOf } from '../first-steps.ts'
+import { percent, price, usd } from '../format.ts'
+import { largestSize } from '../largest.ts'
+import { APP_NAME } from '../name.ts'
 import { nowOf } from '../now.ts'
 import { minutesToOpen, stocksShut } from '../opens.ts'
-import { reachInWords } from '../reach.ts'
-import { spreadText, widerWhy } from '../spread.ts'
-import type { ConfigView, OrderResult, SymbolsView, Wire } from '../types.ts'
-import { useRulerSize } from '../useRulerSize.ts'
+import { phaseName } from '../phase-names.ts'
+import { widerWhy } from '../spread.ts'
+import type { ConfigView, OrderResult, PositionView, SymbolsView, Wire } from '../types.ts'
 import {
   declare,
-  depositAll,
   forgetSession,
   loadSession,
   placeOrder,
   setLevels,
   startSession,
   takeBackLevels,
-  takeFaucet,
   type Session,
 } from '../wallet/session.ts'
+import { useGetTestUsdc } from '../wallet/test-usdc.ts'
 import { Plain, problemOf } from '../wallet/problems.ts'
 import { LOCAL_DESK, useWallet } from '../wallet/wallet.tsx'
 
@@ -49,10 +38,14 @@ const AT_THE_LIMIT: Readonly<Partial<Record<number, string>>> = {
   3: 'Locked at its limit',
 }
 
+const abs = (value: bigint): bigint => (value < 0n ? -value : value)
+
 /**
- * The Trade page: the symbols on the left; the chosen symbol's two prices from the client's side, its chart and its
- * prices by size, its band and the visitor's position in the middle; the ticket on the right. A visitor who has never
- * traded is shown the four steps of a first trade above it all.
+ * The Trade page, as an exchange's: the symbol's bar with its last price and the day's change; the symbols on the left,
+ * the chart in the middle as large as the screen allows, the ticket on the right, and under the chart the account's
+ * positions, orders and history. On a phone the page follows a trade from the top: the symbol, its chart, the ticket
+ * with the two prices, the positions, and the rest; Buy and Sell stay at the foot of the screen until the ticket's own
+ * button is on it. A visitor who has never traded is shown the four steps of a first trade above it all.
  */
 export function Trade(props: {
   readonly config: ConfigView
@@ -60,23 +53,17 @@ export function Trade(props: {
   /** The symbol on the page, and what choosing another one does. */
   readonly chosen: number
   readonly onChoose: (symbolId: number) => void
-  /** Whether the four steps of a first trade are shown. */
-  readonly startHere: boolean
-  /** Closes them: `done` once the first trade is filled. */
-  readonly onStartHereClose: (done: boolean) => void
-  readonly onPortfolio: () => void
 }) {
   const { config, symbols } = props
   const wallet = useWallet()
   const queryClient = useQueryClient()
   const symbol = symbols.symbols.find((one) => one.id === props.chosen) ?? symbols.symbols[0]
   const [size, setSize] = useState<bigint | null>(null)
-  const [preview, setPreview] = useState<TicketPreview | null>(null)
   const [pick, setPick] = useState<TicketPick | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [busy, setBusy] = useState(false)
-  /** Whether an order is under way: the account is asked for more often then. */
-  const [ordering, setOrdering] = useState(false)
+  /** The order on its way: the account is asked for more often meanwhile, and the Orders tab shows it. */
+  const [inFlight, setInFlight] = useState<InFlight | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [last, setLast] = useState<{
     result: Wire<OrderResult>
@@ -84,16 +71,17 @@ export function Trade(props: {
     symbolId: number
     size: bigint
   } | null>(null)
+  /** The base of the simulated day of the symbol on the chart: what the day's change is counted from. */
+  const [day, setDay] = useState<{ readonly symbolId: number; readonly base: bigint } | null>(null)
+  /** Whether the ticket's button is on the screen: the phone's Buy and Sell give way to it then. */
+  const [action, setAction] = useState<HTMLElement | null>(null)
+  const [actionInView, setActionInView] = useState(false)
+  const ticketBox = useRef<HTMLElement>(null)
 
-  const account = useAccountView(wallet.address, ordering)
+  const account = useAccountView(wallet.address, inFlight !== null)
+  const testUsdc = useGetTestUsdc(config)
   const quotes = useQuotes(symbol?.id ?? 3, size)
   const here = useHere()
-
-  // The ruler is drawn in the box its column has room for, so that its figures stay readable.
-  const [rulerRef, rulerSize, rulerWidth] = useRulerSize<HTMLElement>()
-  // The band ruler is folded away on this page until it is asked for: one line says the band.
-  const [bandOpen, setBandOpen] = useState(false)
-  const bandId = useId()
 
   // A wallet that comes back finds the session this tab still holds.
   useEffect(() => {
@@ -101,53 +89,47 @@ export function Trade(props: {
     setProblem(null)
   }, [wallet.address])
 
-  // Every signature on the board is checked here, against the desk's signer.
-  const verified = useMemo(() => {
-    if (!quotes.data) return false
-    try {
-      return quotes.data.quotes.every(
-        ({ quote, signature }) =>
-          signerOf(hashQuote(domainOf(config, 'settlement'), quote), signature) ===
-          config.deskSigner,
-      )
-    } catch {
-      return false
+  useEffect(() => {
+    if (!action) return
+    const watch = new IntersectionObserver((entries) => {
+      setActionInView(entries.some((entry) => entry.isIntersecting))
+    })
+    watch.observe(action)
+    return () => {
+      watch.disconnect()
     }
-  }, [quotes.data, config])
+  }, [action])
 
   const onSize = useCallback((next: bigint | null) => {
     setSize(next)
   }, [])
-  const onPreview = useCallback((next: TicketPreview | null) => {
-    setPreview(next)
+  const onBase = useCallback((symbolId: number, base: bigint) => {
+    setDay({ symbolId, base })
   }, [])
 
   if (!symbol) return <p className="empty">The desk lists no symbol.</p>
 
   const quoted = quotes.data?.quotes.find(({ quote }) => quote.size === size)?.quote
-  // The two large prices are the signed quote for the size on the ticket: the same figures as its line below.
+  // The two prices on the ticket are the signed quote for its size, or for the smallest size until that is known.
   const first = quoted ?? quotes.data?.quotes[0]?.quote
-  const headline = first && {
-    size: first.size,
-    bid: first.bid > 0n ? first.bid : null,
-    ask: first.ask > 0n ? first.ask : null,
-  }
-  const headlineSize = headline?.size ?? BigInt(symbol.quoteSizes[0] ?? symbol.sizeStep)
-  const position = account.data?.positions.find((one) => one.symbolId === symbol.id)
+  const shownBid = first ? (first.bid > 0n ? first.bid : null) : nullable(symbol.bid)
+  const shownAsk = first ? (first.ask > 0n ? first.ask : null) : nullable(symbol.ask)
   const funded = account.data ? BigInt(account.data.free) + BigInt(account.data.locked) > 0n : false
   const opens = here.data?.opens !== false
   // Before its first position an account declares that its owner is not a U.S. person and not in the United States.
   // From the United States nothing opens and no declaration is taken: what reduces a position is taken.
   const declares = opens && account.data?.declaredAtMs === null
-  // The collateral before the session: the desk registers a session key only for a wallet that has had the faucet's
-  // grant or holds a deposit. The session and the declaration then take one signature of the wallet's.
-  const step: Step = !wallet.address
-    ? 'connect'
-    : !funded
-      ? 'collateral'
-      : !session || declares
-        ? 'start'
-        : null
+  // Each on the ticket's one button: the wallet, its network, the collateral before the session (the desk registers a
+  // session key only for a wallet that has had the faucet's grant or holds a deposit), and the session, whose one
+  // signature of the wallet's also covers the declaration.
+  const step: Step = stepOf({
+    connected: wallet.address !== undefined,
+    walletChainId: wallet.chainId,
+    deskChainId: config.chainId,
+    funded,
+    session: session !== null,
+    declares,
+  })
 
   /** Does what stands between the visitor and an order. Whatever fails is said in a sentence. */
   const act = async (work: () => Promise<void>): Promise<void> => {
@@ -180,24 +162,13 @@ export function Trade(props: {
       })
       return
     }
-    if (step === 'collateral' && wallet.address) {
-      const trader = wallet.address
+    if (step === 'network') {
       void act(async () => {
-        const before = account.data ?? (await account.refetch()).data
-        // An account the desk could not read just now, because others used up the minute's reads, is not
-        // known to have had the grant. The faucet is asked: it pays an address once, and after it the desk
-        // reads the account as one it has just touched.
-        if (!before) await takeFaucet(trader).catch(() => undefined)
-        else if (!before.faucetClaimed) await takeFaucet(trader)
-        const now = (await account.refetch()).data
-        if (!now || BigInt(now.wallet) === 0n) {
-          throw new Plain(
-            'This wallet holds no test collateral, and the faucet gives an address its grant once.',
-          )
-        }
-        await depositAll(wallet, config, BigInt(now.wallet), BigInt(now.permitNonce))
+        await wallet.switchChain(config.chainId)
       })
+      return
     }
+    if (step === 'collateral') testUsdc.run()
   }
 
   const send = (
@@ -207,7 +178,7 @@ export function Trade(props: {
     levels: TicketOrder['levels'] = null,
   ): void => {
     if (!session) return
-    setOrdering(true)
+    setInFlight({ symbolId, isBuy: order.isBuy, size: order.size })
     void act(async () => {
       try {
         const result = await placeOrder(session, config, { symbolId, ...order, reduceOnly })
@@ -222,361 +193,245 @@ export function Trade(props: {
         if (error instanceof ApiError && error.message.includes('not signed by its trader')) {
           forgetSession(session.trader)
           setSession(null)
-          throw new Plain('Your session has ended. Sign once to start a new one.', {
-            cause: error,
-          })
+          throw new Plain(
+            'Your trading session has ended. Start a new one: your wallet signs once.',
+            {
+              cause: error,
+            },
+          )
         }
         throw error
       } finally {
-        setOrdering(false)
+        setInFlight(null)
       }
     })
   }
 
+  /** Closes a whole position: an order that only reduces, at the price shown, no worse than 1% past it. */
+  const close = (position: Wire<PositionView>): void => {
+    const of = symbols.symbols.find((one) => one.id === position.symbolId)
+    if (!of) return
+    const held = BigInt(position.size)
+    const isBuy = held < 0n
+    const shown = of[isBuy ? 'ask' : 'bid']
+    if (shown === null) return
+    const at = BigInt(shown)
+    send(
+      of.id,
+      {
+        isBuy,
+        size: abs(held),
+        worstPrice: isBuy ? (at * 10_100n) / 10_000n : (at * 9_900n) / 10_000n,
+        marginBps: 0n,
+      },
+      true,
+    )
+  }
+
+  /** The phone's Buy or Sell: the ticket takes that side and comes into view, where its own button places the order. */
+  const toTicket = (isBuy: boolean): void => {
+    setPick((before) => ({ isBuy, seq: (before?.seq ?? 0) + 1 }))
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ticketBox.current?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+  }
+
   // While an order is under way the ticket says so as an exchange does: it is filling.
-  const busyText = ordering ? 'Filling…' : undefined
+  const busyText = testUsdc.busy
+    ? account.data?.faucetClaimed
+      ? 'Depositing…'
+      : 'Getting test USDC…'
+    : inFlight
+      ? 'Filling…'
+      : undefined
 
   const fxMark = symbols.symbols.find((one) => one.id === FX)?.mark ?? null
   const mark = symbol.mark === null ? null : BigInt(symbol.mark)
-  const held = position ? BigInt(position.size) : 0n
   const now = nowOf(symbol)
   const night = stocksShut(symbols.phase)
   const opensIn = night && symbol.kind === 'stock' ? minutesToOpen(config, symbols.timeMs) : null
-  const wider = widerWhy(symbol, symbols.phase)
-  // Where the margin is used up, against the band: the position's if there is one, the ticket's if not.
-  const usedUp = position
-    ? position.bankruptcyPrice === null
-      ? null
-      : {
-          price: BigInt(position.bankruptcyPrice),
-          of: 'Your position',
-          shortOf: position.shortOf,
-        }
-    : preview
-      ? { price: preview.price, of: 'The order on the ticket', shortOf: null }
-      : null
+  const base = day?.symbolId === symbol.id ? day.base : null
+  const change = mark !== null && base !== null && base > 0n ? mark - base : null
+  const direction = change === null || change === 0n ? '' : change > 0n ? 'up' : 'down'
+  const sign = change === null || change === 0n ? '' : change > 0n ? '+' : '−'
   const low = BigInt(symbol.band.low)
   const high = BigInt(symbol.band.high)
   const nextLow = BigInt(symbol.band.nextLow)
   const nextHigh = BigInt(symbol.band.nextHigh)
+  const lastOf = last ? symbols.symbols.find((one) => one.id === last.symbolId) : undefined
 
   return (
-    <div className="trade-page">
-      {props.startHere && (
-        <StartHere
-          symbols={symbols}
-          chainId={config.chainId}
-          account={account.data}
-          opens={opens}
-          step={step}
-          declares={declares}
-          busy={busy}
-          problem={problem ?? wallet.problem}
-          onStep={onStep}
-          onBuy={(order: FirstOrder) => {
-            props.onChoose(order.symbolId)
-            send(order.symbolId, {
-              isBuy: true,
-              size: order.size,
-              worstPrice: order.worstPrice,
-              marginBps: order.marginBps,
-            })
-          }}
-          last={last}
-          onPortfolio={props.onPortfolio}
-          onClose={props.onStartHereClose}
-        />
-      )}
-      <div className="trade">
-        <SymbolList symbols={symbols.symbols} chosen={symbol.id} onChoose={props.onChoose} />
-
-        <section className="board" aria-label={symbol.name}>
-          <header className="board-head">
-            <div>
-              <p className="label">
-                <span className="num">{symbol.code}</span> ·{' '}
-                {symbol.kind === 'stock'
-                  ? 'Simulated reference stock'
-                  : symbol.kind === 'fx'
-                    ? 'Currency pair'
-                    : 'Index'}
-              </p>
-              <h1>{symbol.name}</h1>
-            </div>
-            <p className="board-state">
-              <span className={`state state-can-${now.can}`}>{now.label}</span>
-              {AT_THE_LIMIT[symbol.stress] !== undefined && now.can !== 'frozen' && (
-                <span className="state">{AT_THE_LIMIT[symbol.stress]}</span>
-              )}
-              {now.why && <span className="board-why">{now.why}</span>}
-            </p>
-          </header>
-
-          <div className="two-way">
-            <div>
-              <p className="label" title="What the desk buys at">
-                You sell at
-              </p>
-              <p className="big num">
-                {price(headline?.bid ?? symbol.bid, symbol.kind)}
-                <span className="unit">JPY</span>
-              </p>
-            </div>
-            <div className="two-way-mark">
-              <p className="label">
-                For <span className="num">{whole(headlineSize)}</span>{' '}
-                {unitOf(symbol.kind, headlineSize !== 1n)} · SIM
-              </p>
-              <p className="num two-way-spread">
-                Spread{' '}
-                {spreadText(headline?.bid ?? symbol.bid, headline?.ask ?? symbol.ask, symbol.kind)}
-              </p>
-              <p className="num">Reference price {price(symbol.mark, symbol.kind)}</p>
-            </div>
-            <div className="right">
-              <p className="label" title="What the desk sells at">
-                You buy at
-              </p>
-              <p className="big num">
-                {price(headline?.ask ?? symbol.ask, symbol.kind)}
-                <span className="unit">JPY</span>
-              </p>
-            </div>
-          </div>
-          {wider && (
-            <p className="wider" role="status">
-              {wider}
-            </p>
-          )}
-
-          <div className="chart-and-quotes">
-            <PriceChart symbol={symbol} clock={config} />
-            <QuoteBoard
-              kind={symbol.kind}
-              quotes={quotes.data?.quotes ?? []}
-              noPrice={{
-                buy: noPriceLine(symbol, symbols.phase, 'buy'),
-                sell: noPriceLine(symbol, symbols.phase, 'sell'),
-                both: noPriceLine(symbol, symbols.phase, 'both'),
-              }}
-              size={size}
-              deskSigner={quotes.data?.deskSigner ?? null}
-              verified={verified}
-              onPick={({ isBuy, size: picked }) => {
-                setPick((before) => ({ isBuy, size: picked, seq: (before?.seq ?? 0) + 1 }))
-              }}
-            />
-          </div>
-
-          {/* Today's band in one line, and tomorrow's once it is announced. The ruler and what it says unfold below. */}
-          <section className="band-line" aria-label="Today's limit band">
-            <p className="band-figures">
-              <span className="onchain">
-                Limit down <span className="num">{price(low, symbol.kind)}</span>
-              </span>
-              {' · '}
-              <span>
-                Base <span className="num">{price(low + (high - low) / 2n, symbol.kind)}</span>
-              </span>
-              {' · '}
-              <span className="onchain">
-                Limit up <span className="num">{price(high, symbol.kind)}</span>
-              </span>
-            </p>
-            {nextHigh > 0n && (
-              <p className="band-tomorrow">
-                Tomorrow: <span className="num">{price(nextLow, symbol.kind)}</span> to{' '}
-                <span className="num">{price(nextHigh, symbol.kind)}</span>
-              </p>
-            )}
-            <button
-              type="button"
-              className="band-toggle"
-              aria-expanded={bandOpen}
-              aria-controls={bandId}
-              onClick={() => {
-                setBandOpen((open) => !open)
+    <div className="xt">
+      <header className="xt-symbol" aria-label={`${symbol.name}, simulated`}>
+        <div className="xt-name">
+          <h1>{symbol.name}</h1>
+          {/* On a phone the name is the list of symbols: a tap on it chooses another. */}
+          <label className="xt-picker">
+            <span className="xt-picker-name" aria-hidden="true">
+              {symbol.name}
+            </span>
+            <span className="visually-hidden">Symbol</span>
+            <select
+              value={symbol.id}
+              onChange={(event) => {
+                props.onChoose(Number(event.target.value))
               }}
             >
-              {bandOpen ? 'Fold the limit band away' : 'How the limit band protects you'}
-            </button>
-          </section>
+              {symbols.symbols.map((one) => (
+                <option key={one.id} value={one.id}>
+                  {one.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="xt-code num">{symbol.code}</span>
+        </div>
+        <p className="xt-last num">{price(mark, symbol.kind)}</p>
+        <p className={`xt-change num ${direction}`}>
+          {change === null
+            ? '—'
+            : `${sign}${price(abs(change), symbol.kind)} ${sign}${percent(
+                base === null ? 0n : (abs(change) * 10_000n) / base,
+              )}`}
+        </p>
+        {/* On a phone the line breaks here: the symbol, its price and the change above, the session under them. */}
+        <span className="xt-break" aria-hidden="true" />
+        <p className="xt-session">
+          <span>{phaseName(symbols.phase)}</span>
+          <span className={`xt-state state-can-${now.can}`}>{now.label}</span>
+          {AT_THE_LIMIT[symbol.stress] !== undefined && now.can !== 'frozen' && (
+            <span className="xt-state">{AT_THE_LIMIT[symbol.stress]}</span>
+          )}
+        </p>
+        <p className="xt-clock num">
+          {symbols.jst}
+          <span className="xt-where"> Tokyo</span> · day {symbols.day}
+        </p>
+        <span className="xt-tags">
+          <span className="xt-sim" title="Simulated prices and simulated time">
+            SIM
+          </span>
+          <InfoTip label="Today's limit band" align="end">
+            Today&apos;s limit band: <span className="num">{price(low, symbol.kind)}</span> to{' '}
+            <span className="num">{price(high, symbol.kind)}</span>.{' '}
+            {nextHigh > 0n && (
+              <>
+                Tomorrow: <span className="num">{price(nextLow, symbol.kind)}</span> to{' '}
+                <span className="num">{price(nextHigh, symbol.kind)}</span>.{' '}
+              </>
+            )}
+            {symbol.kind === 'stock'
+              ? 'A stock cannot trade outside its band.'
+              : 'A fill outside the band does not settle.'}{' '}
+            <a href="#risk">More in How {APP_NAME} works</a>
+          </InfoTip>
+        </span>
+      </header>
 
-          {bandOpen && (
-            <figure className="ruler" id={bandId} ref={rulerRef}>
-              <BandRuler
-                size={rulerSize}
-                boxWidth={rulerWidth}
-                kind={symbol.kind}
-                low={BigInt(symbol.band.low)}
-                high={BigInt(symbol.band.high)}
-                price={mark}
-                nextLow={BigInt(symbol.band.nextLow)}
-                nextHigh={BigInt(symbol.band.nextHigh)}
-                day={symbol.band.day}
-                lock={symbol.lock}
-                {...(position && position.bankruptcyPrice !== null
-                  ? {
-                      bankruptcy: {
-                        price: BigInt(position.bankruptcyPrice),
-                        entry: BigInt(position.entryPrice),
-                        isLong: held > 0n,
-                      },
-                    }
-                  : {})}
-                {...(preview ? { preview } : {})}
-              />
-              <figcaption>
-                <span className="onchain">
-                  The band of simulated day {symbol.band.day}, held onchain.
-                </span>{' '}
-                {symbol.kind === 'stock'
-                  ? 'A stock cannot trade outside it, and a position posts enough margin to reach its far end.'
-                  : 'A fill outside it does not settle.'}
-                {usedUp && (
-                  <>
-                    {' '}
-                    <span className="ruler-says">
-                      {usedUp.of}: margin used up at{' '}
-                      <span className="num">{price(usedUp.price, symbol.kind)}</span>
-                      {/* Only a stock's margin is meant to reach past its band: there, inside is an alarm. */}
-                      {symbol.kind !== 'stock'
-                        ? '.'
-                        : `, ${reachInWords(usedUp.price, low, high, usedUp.shortOf)}.`}
-                    </span>
-                  </>
-                )}
-              </figcaption>
-            </figure>
-          )}
+      <div className="xt-grid">
+        <div className="xt-list">
+          <SymbolList symbols={symbols.symbols} chosen={symbol.id} onChoose={props.onChoose} />
+        </div>
 
-          {position && (
-            <section className="position" aria-label={`Your position in ${symbol.name}`}>
-              <dl>
-                <div>
-                  <dt>Your position</dt>
-                  <dd className="num">
-                    {held > 0n ? 'Long' : 'Short'} {whole(held < 0n ? -held : held)}{' '}
-                    {unitOf(symbol.kind, held !== 1n && held !== -1n)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Opened at</dt>
-                  <dd className="num">{price(position.entryPrice, symbol.kind)}</dd>
-                </div>
-                <div>
-                  <dt>Margin</dt>
-                  <dd className="num">{usd(position.margin)}</dd>
-                </div>
-                <div>
-                  <dt>Profit or loss at the mark</dt>
-                  <dd className="num">{usd(position.unrealised)}</dd>
-                </div>
-              </dl>
-              <button
-                type="button"
-                className="quiet"
-                disabled={busy || !session || !quoted}
-                onClick={() => {
-                  const all = held < 0n ? -held : held
-                  const isBuy = held < 0n
-                  const shown = symbol[isBuy ? 'ask' : 'bid']
-                  if (shown === null) return
-                  const base = BigInt(shown)
-                  send(
-                    symbol.id,
-                    {
-                      isBuy,
-                      size: all,
-                      worstPrice: isBuy ? (base * 10_100n) / 10_000n : (base * 9_900n) / 10_000n,
-                      marginBps: 0n,
-                    },
-                    true,
-                  )
-                }}
-              >
-                Close it
-              </button>
-            </section>
-          )}
-          {position && wallet.address && (
-            <Levels
-              key={`${String(symbol.id)}:${position.levels?.nonce ?? 'none'}`}
-              symbol={symbol}
-              position={position}
-              nowMs={symbols.timeMs}
-              busy={busy}
-              onSet={(levels) => {
-                void act(async () => {
-                  await setLevels(wallet, config, symbol.id, levels)
-                })
-              }}
-              onTakeBack={(nonce) => {
-                void act(async () => {
-                  await takeBackLevels(wallet, config, symbol.id, nonce)
-                })
-              }}
-            />
-          )}
-          {position && account.data && (
-            <TopUp
-              config={config}
-              position={position}
-              kind={symbol.kind}
-              name={symbol.name}
-              available={BigInt(account.data.available)}
-            />
-          )}
-          {position && account.data && (
-            <BudgetCut
-              config={config}
-              position={position}
-              kind={symbol.kind}
-              name={symbol.name}
-              available={BigInt(account.data.available)}
-              nowMs={props.symbols.timeMs}
-            />
-          )}
-
-          {last?.symbolId === symbol.id && (
-            <Receipt
-              result={last.result}
-              isBuy={last.isBuy}
-              kind={symbol.kind}
-              name={symbol.name}
-              chainId={config.chainId}
-              sizes={{ ordered: last.size, largest: largestSize(symbol, last.isBuy) }}
-            />
-          )}
+        <section className="xt-chart" aria-label={`Chart of ${symbol.name}`}>
+          <PriceChart symbol={symbol} clock={config} onBase={onBase} />
         </section>
 
-        <aside className="ticket-column" aria-label="Order">
+        <aside className="xt-order" aria-label="Order" ref={ticketBox}>
           <Ticket
             key={symbol.id}
             symbol={symbol}
             phase={symbols.phase}
             bid={quoted && quoted.bid > 0n ? quoted.bid : null}
             ask={quoted && quoted.ask > 0n ? quoted.ask : null}
+            shownBid={shownBid}
+            shownAsk={shownAsk}
+            wider={widerWhy(symbol, symbols.phase)}
             fxMark={fxMark === null ? null : BigInt(fxMark)}
             account={account.data}
             step={step}
+            deskChainId={config.chainId}
+            faucetAmount={usd(config.faucetAmount, 0)}
             declares={declares}
             onStep={onStep}
-            busy={busy}
+            busy={busy || testUsdc.busy}
             {...(busyText ? { busyText } : {})}
             pick={pick}
             opensIn={opensIn}
-            second={props.startHere}
+            actionRef={setAction}
             onSize={onSize}
-            onPreview={onPreview}
             onOrder={(order) => {
               const { levels, ...rest } = order
               send(symbol.id, rest, false, levels)
             }}
-            problem={problem ?? wallet.problem}
+            problem={problem ?? (step === 'collateral' ? testUsdc.problem : null) ?? wallet.problem}
           />
+          {last && lastOf && (
+            <Receipt
+              result={last.result}
+              isBuy={last.isBuy}
+              kind={lastOf.kind}
+              name={lastOf.name}
+              chainId={config.chainId}
+              sizes={{ ordered: last.size, largest: largestSize(lastOf, last.isBuy) }}
+            />
+          )}
         </aside>
+
+        <section className="xt-panels" aria-label="Positions, orders and history">
+          <TradePanels
+            config={config}
+            symbols={symbols.symbols}
+            account={account.data}
+            connected={wallet.address !== undefined}
+            chosen={symbol.id}
+            onChoose={props.onChoose}
+            nowMs={symbols.timeMs}
+            busy={busy}
+            canClose={session !== null}
+            inFlight={inFlight}
+            onClose={close}
+            onSetLevels={(symbolId, levels) => {
+              void act(async () => {
+                await setLevels(wallet, config, symbolId, levels)
+              })
+            }}
+            onTakeBackLevels={(symbolId, nonce) => {
+              void act(async () => {
+                await takeBackLevels(wallet, config, symbolId, nonce)
+              })
+            }}
+          />
+        </section>
+      </div>
+
+      {/* A phone's Buy and Sell, at the foot of the screen until the ticket's own button is on it. */}
+      <div className="xt-buttons" hidden={actionInView}>
+        <button
+          type="button"
+          className="xt-button sell"
+          onClick={() => {
+            toTicket(false)
+          }}
+        >
+          <span>Sell</span>
+          <span className="num">{price(shownBid, symbol.kind)}</span>
+        </button>
+        <button
+          type="button"
+          className="xt-button buy"
+          onClick={() => {
+            toTicket(true)
+          }}
+        >
+          <span>Buy</span>
+          <span className="num">{price(shownAsk, symbol.kind)}</span>
+        </button>
       </div>
     </div>
   )
+}
+
+/** A price of the open API that may be missing, as a number. */
+function nullable(value: string | null): bigint | null {
+  return value === null ? null : BigInt(value)
 }

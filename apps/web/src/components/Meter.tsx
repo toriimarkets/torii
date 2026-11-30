@@ -1,11 +1,11 @@
 import { percent } from '../format.ts'
 
 /**
- * How much of a budget is used: a bar of ink in a box the width of the budget.
+ * How much of a budget is used: a bar in a box the width of the budget.
  *
  * A second amount can be marked on it with a tick, such as what the contracts count where
  * the bar shows what the risk kernel counts. One meter on a page may carry the page's one
- * mark in vermilion.
+ * emphasis: a wider tick.
  */
 export function Meter(props: {
   readonly used: bigint | null
@@ -14,7 +14,7 @@ export function Meter(props: {
   readonly label: string
   /** A second amount, marked with a tick. */
   readonly tick?: bigint | null
-  /** Draws the tick in vermilion: the one emphasis of its page. */
+  /** Draws the tick wider: the one emphasis of its page. */
   readonly accent?: boolean
 }) {
   const { used, budget } = props

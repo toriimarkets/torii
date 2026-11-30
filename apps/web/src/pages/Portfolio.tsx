@@ -2,27 +2,28 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { desk } from '../api/desk.ts'
 import { useAccountView, useFaucet } from '../api/hooks.ts'
-import { BandRuler } from '../components/BandRuler.tsx'
 import { ProblemNote } from '../components/ProblemNote.tsx'
 import { Tx } from '../components/Onchain.tsx'
+import { InfoTip } from '../components/InfoTip.tsx'
 import { Fact, Facts, Page, Section, Waiting } from '../components/Page.tsx'
 import { BudgetCut } from '../components/BudgetCut.tsx'
 import { CloseRequest } from '../components/CloseRequest.tsx'
 import { TopUp } from '../components/TopUp.tsx'
-import { price, typedUsd, unitOf, usd, whole, type Kind } from '../format.ts'
+import { onceLine } from '../first-steps.ts'
+import { percent, price, typedUsd, usd, whole, type Kind } from '../format.ts'
+import { historyWhat } from '../history-words.ts'
 import { interestOf } from '../interest.ts'
 import { reachInWords } from '../reach.ts'
+import { signed, upOrDown } from '../signs.ts'
 import { simText, wallClock } from '../time.ts'
 import type {
   AccountView,
   ConfigView,
   HistoryEntry,
-  PositionView,
   SymbolsView,
   SymbolView,
   Wire,
 } from '../types.ts'
-import { useRulerSize } from '../useRulerSize.ts'
 import { askToWithdraw, depositAll, takeFaucet, takeOut } from '../wallet/session.ts'
 import { problemOf } from '../wallet/problems.ts'
 import { LOCAL_DESK, useWallet, type Wallet } from '../wallet/wallet.tsx'
@@ -43,7 +44,7 @@ export function Portfolio(props: {
   const wallet = useWallet()
   const account = useAccountView(wallet.address)
   const lede =
-    'What your account holds in the vault, each position against the band of its symbol, and everything the chain has taken for the account.'
+    'Your collateral, your positions and your history. Every amount is in the test token of the faucet, which has no value.'
 
   if (!wallet.address) {
     return (
@@ -51,8 +52,7 @@ export function Portfolio(props: {
         <Section title="No wallet is connected">
           <div className="act">
             <p className="prose">
-              Connect a wallet to see its account. You sign, and you never pay gas. Nothing here has
-              any value: the collateral is a test token from a faucet.
+              Connect a wallet to see its account. You sign, and never pay gas.
             </p>
             <Connect wallet={wallet} local={LOCAL_DESK && config.chainId === 31_337} />
           </div>
@@ -139,6 +139,10 @@ function Cash(props: {
     0n,
   )
   const inWallet = BigInt(account.wallet)
+  const unrealised = account.positions.reduce(
+    (sum, position) => sum + (position.unrealised === null ? 0n : BigInt(position.unrealised)),
+    0n,
+  )
   /** Profit that a withdrawal was refused. Null on any ordinary day. */
   const held = account.heldProfit
   const pending = BigInt(account.pendingWithdrawal.amount)
@@ -215,7 +219,7 @@ function Cash(props: {
   }
   const label =
     doing === 'faucet'
-      ? `Get ${usd(config.faucetAmount, 0)} test collateral`
+      ? 'Get test USDC'
       : doing === 'deposit'
         ? `Deposit ${usd(inWallet)}`
         : doing === 'takeOut' || doing === 'wait'
@@ -223,26 +227,29 @@ function Cash(props: {
           : 'Ask to withdraw'
   const note =
     doing === 'faucet'
-      ? 'The faucet gives an address its grant once. Your wallet signs a permit, and the desk deposits it for you, with no gas to pay.'
+      ? 'Your wallet signs a permit and the desk deposits the grant: no gas.'
       : doing === 'deposit'
-        ? 'Your wallet signs a permit, and the desk deposits what the wallet holds, with no gas to pay.'
+        ? 'Your wallet signs a permit and the desk deposits it: no gas.'
         : doing === 'takeOut'
-          ? 'The delay is over. The vault pays what you deposited yourself, and profit as far as the hour has room for it and the desk is not paused. Nothing is signed.'
+          ? 'Ready. The vault pays your own deposits, and profit as far as the hour has room for it. Nothing to sign.'
           : doing === 'wait'
-            ? `Ready in ${Math.ceil(readyInMs / 1_000)} s. The vault pays no sooner than ${config.withdrawDelaySeconds} seconds after it was asked, so that no withdrawal overtakes a fill.`
-            : `Your wallet signs the request. From ${config.withdrawDelaySeconds} seconds later the vault pays when it is called for: your own deposits always, profit inside an hourly allowance. Profit that is not realised cannot be withdrawn.`
+            ? `Ready in ${Math.ceil(readyInMs / 1_000)} s.`
+            : `Your wallet signs. The vault pays from ${config.withdrawDelaySeconds} s later: your own deposits always, realised profit inside an hourly allowance.`
 
   return (
-    <Section
-      title="Collateral"
-      note="Every amount on this page is in the test token of the faucet, which has no value."
-    >
+    <Section title="Collateral" note={onceLine(usd(config.faucetAmount, 0))}>
       <div className="act">
         <Facts>
-          <Fact label="Free in the vault" large>
-            {usd(free)}
+          <Fact label="Balance in the vault" large>
+            {usd(free + BigInt(account.locked))}
           </Fact>
+          <Fact label="Free">{usd(free)}</Fact>
           <Fact label="Margin of open positions">{usd(BigInt(account.locked) - setAside)}</Fact>
+          <Fact label="Profit or loss at the mark">
+            <span className={upOrDown(unrealised)}>
+              {signed(unrealised, (value) => usd(value))}
+            </span>
+          </Fact>
           {setAside > 0n && (
             <Fact
               label="Margin held for an order"
@@ -343,6 +350,12 @@ function Cash(props: {
   )
 }
 
+/**
+ * The account's positions in one table, as an exchange's: each with its side and size, its entry and the mark, the price
+ * at which its margin runs out, its margin, its profit or loss and its overnight interest; a name leads to its Trade
+ * page. What a position needs from its owner (margin it lacks, a reduction the desk will make, a request to close)
+ * stands under the table.
+ */
 function Positions(props: {
   readonly config: ConfigView
   readonly account: Wire<AccountView>
@@ -353,175 +366,133 @@ function Positions(props: {
 }) {
   const { account, symbols } = props
   const positions = account.positions.filter((position) => BigInt(position.size) !== 0n)
-  // Of several positions, the one whose price is nearest to where its margin is used up carries
-  // the page's one mark in vermilion.
-  let nearest: number | null = null
-  let least: bigint | null = null
-  for (const position of positions) {
-    if (position.mark === null || position.bankruptcyPrice === null) continue
-    const mark = BigInt(position.mark)
-    if (mark === 0n) continue
-    const room = (abs(mark - BigInt(position.bankruptcyPrice)) * 1_000_000n) / mark
-    if (least === null || room < least) {
-      least = room
-      nearest = position.symbolId
-    }
-  }
+  const available = BigInt(account.available)
   return (
-    <Section
-      title="Positions"
-      note={
-        positions.length > 1
-          ? 'Each against the band of its symbol. The price in vermilion is the one nearest to where its margin is used up.'
-          : 'Each against the band of its symbol, with the price at which its margin is used up.'
-      }
-    >
+    <Section title="Positions">
       {positions.length === 0 ? (
         <p className="prose">You hold no position.</p>
       ) : (
-        <div className="blocks">
+        <>
+          <table className="ledger stacks heads-wrap">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Side</th>
+                <th className="r">Size</th>
+                <th className="r">Entry</th>
+                <th className="r">Mark</th>
+                <th className="r">Margin runs out at</th>
+                <th className="r">Margin</th>
+                <th className="r">P&amp;L</th>
+                <th className="r">Overnight interest</th>
+              </tr>
+            </thead>
+            <tbody>
+              {positions.map((position) => {
+                const symbol = symbols.find((one) => one.id === position.symbolId)
+                if (!symbol) return null
+                const kind: Kind = symbol.kind
+                const size = BigInt(position.size)
+                const margin = BigInt(position.margin)
+                const pnl = position.unrealised === null ? null : BigInt(position.unrealised)
+                // Null while the desk has no rate for the yen: there is no such price then, and nothing is said of it.
+                const used =
+                  position.bankruptcyPrice === null ? null : BigInt(position.bankruptcyPrice)
+                const interest = interestOf(account.history, position.symbolId, size)
+                return (
+                  <tr key={position.symbolId}>
+                    <td data-label="Symbol">
+                      <button
+                        type="button"
+                        className="row-link"
+                        onClick={() => {
+                          props.onTrade(symbol.id)
+                        }}
+                      >
+                        {symbol.name}
+                      </button>
+                    </td>
+                    <td data-label="Side" className={size > 0n ? 'up' : 'down'}>
+                      {size > 0n ? 'Long' : 'Short'}
+                    </td>
+                    <td data-label="Size" className="r num">
+                      {whole(abs(size))}
+                    </td>
+                    <td data-label="Entry" className="r num">
+                      {price(position.entryPrice, kind)}
+                    </td>
+                    <td data-label="Mark" className="r num">
+                      {price(position.mark, kind)}
+                    </td>
+                    <td data-label="Margin runs out at" className="r num">
+                      {price(used, kind)}
+                      {/* Only a stock's margin is meant to reach past its band: there, inside is an alarm. */}
+                      {kind === 'stock' && used !== null && (
+                        <>
+                          {' '}
+                          <InfoTip label="Where this price lies">
+                            {`This price lies ${reachInWords(
+                              used,
+                              BigInt(symbol.band.low),
+                              BigInt(symbol.band.high),
+                              position.shortOf,
+                            )}.`}
+                          </InfoTip>
+                        </>
+                      )}
+                    </td>
+                    <td data-label="Margin" className="r num">
+                      {usd(margin)}
+                    </td>
+                    <td data-label="P&L" className={`r num ${pnl === null ? '' : upOrDown(pnl)}`}>
+                      {pnl === null
+                        ? '—'
+                        : `${signed(pnl, (value) => usd(value))}${
+                            margin > 0n
+                              ? ` (${signed((pnl * 10_000n) / margin, (bps) => percent(bps))})`
+                              : ''
+                          }`}
+                    </td>
+                    <td data-label="Overnight interest" className="r num">
+                      {interest.paid === 0n
+                        ? 'None'
+                        : interest.paid > 0n
+                          ? `${usd(interest.paid)} paid`
+                          : `${usd(-interest.paid)} received`}
+                      {interest.whole ? '' : ', in the history shown'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
           {positions.map((position) => {
             const symbol = symbols.find((one) => one.id === position.symbolId)
             if (!symbol) return null
             return (
-              <PositionBlock
-                key={position.symbolId}
-                position={position}
-                symbol={symbol}
-                config={props.config}
-                available={BigInt(account.available)}
-                nowMs={props.nowMs}
-                interest={interestOf(account.history, position.symbolId, BigInt(position.size))}
-                accent={position.symbolId === nearest}
-                onTrade={props.onTrade}
-              />
+              <div key={position.symbolId}>
+                <TopUp
+                  config={props.config}
+                  position={position}
+                  kind={symbol.kind}
+                  name={symbol.name}
+                  available={available}
+                />
+                <BudgetCut
+                  config={props.config}
+                  position={position}
+                  kind={symbol.kind}
+                  name={symbol.name}
+                  available={available}
+                  nowMs={props.nowMs}
+                />
+                <CloseRequest config={props.config} position={position} symbol={symbol} />
+              </div>
             )
           })}
-        </div>
+        </>
       )}
     </Section>
-  )
-}
-
-function PositionBlock(props: {
-  readonly config: ConfigView
-  /** Free collateral, for a margin top-up. */
-  readonly available: bigint
-  /** The desk's time now. */
-  readonly nowMs: number
-  readonly position: Wire<PositionView>
-  readonly symbol: Wire<SymbolView>
-  readonly interest: { readonly paid: bigint; readonly whole: boolean }
-  readonly accent: boolean
-  readonly onTrade: (symbolId: number) => void
-}) {
-  const { position, symbol } = props
-  const [ref, wide, boxWidth] = useRulerSize<HTMLElement>()
-  const size = BigInt(position.size)
-  // Null while the desk has no rate for the yen: there is no such price then, and nothing is said of it.
-  const used = position.bankruptcyPrice === null ? null : BigInt(position.bankruptcyPrice)
-  const low = BigInt(symbol.band.low)
-  const high = BigInt(symbol.band.high)
-  const kind: Kind = symbol.kind
-  return (
-    <div className="block">
-      <div>
-        <div className="block-head">
-          <h3>{symbol.name}</h3>
-          <span className="num">
-            {size > 0n ? 'Long' : 'Short'} {whole(abs(size))} {unitOf(kind, abs(size) !== 1n)}
-          </span>
-        </div>
-        <dl className="pairs">
-          <div>
-            <dt>Opened at</dt>
-            <dd className="num">{price(position.entryPrice, kind)}</dd>
-          </div>
-          <div>
-            <dt>Mark</dt>
-            <dd className="num">{price(position.mark, kind)}</dd>
-          </div>
-          <div>
-            <dt>Margin</dt>
-            <dd className="num">{usd(position.margin)}</dd>
-          </div>
-          <div>
-            <dt>Profit or loss at the mark</dt>
-            <dd className="num">{usd(position.unrealised)}</dd>
-          </div>
-          <div>
-            <dt>Margin used up at</dt>
-            <dd className="num">
-              {price(used, kind)}
-              {/* Only a stock's margin is meant to reach past its band: there, inside is an alarm. What the
-                  desk finds lacking by the rule decides, and the notice below says how much. */}
-              {kind !== 'stock' || used === null
-                ? ''
-                : `, ${reachInWords(used, low, high, position.shortOf)}`}
-            </dd>
-          </div>
-          <div>
-            <dt>Overnight interest so far</dt>
-            <dd className="num">
-              {props.interest.paid === 0n
-                ? 'None'
-                : props.interest.paid > 0n
-                  ? `${usd(props.interest.paid)} paid`
-                  : `${usd(-props.interest.paid)} received`}
-              {props.interest.whole ? '' : ', in the history shown'}
-            </dd>
-          </div>
-        </dl>
-        <TopUp
-          config={props.config}
-          position={position}
-          kind={kind}
-          name={symbol.name}
-          available={props.available}
-        />
-        <BudgetCut
-          config={props.config}
-          position={position}
-          kind={kind}
-          name={symbol.name}
-          available={props.available}
-          nowMs={props.nowMs}
-        />
-        <CloseRequest config={props.config} position={position} symbol={symbol} />
-        <div className="block-actions">
-          <button
-            type="button"
-            className="quiet"
-            onClick={() => {
-              props.onTrade(symbol.id)
-            }}
-          >
-            Trade {symbol.name}
-          </button>
-        </div>
-      </div>
-      <figure className="block-ruler" ref={ref}>
-        <BandRuler
-          size={wide === 'full' ? 'compact' : wide}
-          accent={props.accent}
-          boxWidth={boxWidth}
-          kind={kind}
-          low={low}
-          high={high}
-          // The same mark as the figures beside the ruler: both are of one answer of the desk.
-          price={position.mark === null ? null : BigInt(position.mark)}
-          nextLow={BigInt(symbol.band.nextLow)}
-          nextHigh={BigInt(symbol.band.nextHigh)}
-          day={symbol.band.day}
-          lock={symbol.lock}
-          {...(used === null
-            ? {}
-            : {
-                bankruptcy: { price: used, entry: BigInt(position.entryPrice), isLong: size > 0n },
-              })}
-        />
-      </figure>
-    </div>
   )
 }
 
@@ -532,10 +503,7 @@ function History(props: {
 }) {
   const { config, entries, symbols } = props
   return (
-    <Section
-      title="History"
-      note="The last hundred things the chain took for the account, newest first: fills, reductions the desk made without an order, takeovers and nights of interest."
-    >
+    <Section title="History" note="The last hundred, newest first.">
       {entries.length === 0 ? (
         <p className="prose">Nothing yet.</p>
       ) : (
@@ -555,27 +523,14 @@ function History(props: {
             {entries.map((entry, index) => {
               const symbol = symbols.find((one) => one.id === entry.symbolId)
               const kind: Kind = symbol?.kind ?? 'stock'
-              const what =
-                entry.kind === 'fill'
-                  ? entry.isBuy
-                    ? 'Bought'
-                    : 'Sold'
-                  : entry.kind === 'forced'
-                    ? 'Reduced by the desk'
-                    : entry.kind === 'budget'
-                      ? "Reduced for the desk's risk limit"
-                      : entry.kind === 'request'
-                        ? 'Closed by the desk at your request'
-                        : entry.kind === 'takeover'
-                          ? 'Taken over by the desk'
-                          : entry.kind === 'escape'
-                            ? 'Left through the escape hatch'
-                            : entry.isBuy
-                              ? 'Interest paid'
-                              : 'Interest received'
               return (
                 <tr key={`${entry.timeMs}-${index}`}>
-                  <td data-label="What">{what}</td>
+                  <td
+                    data-label="What"
+                    className={entry.kind === 'fill' ? (entry.isBuy ? 'up' : 'down') : undefined}
+                  >
+                    {historyWhat(entry)}
+                  </td>
                   <td data-label="Simulated time" className="num">
                     {simText(config, entry.timeMs)}
                   </td>

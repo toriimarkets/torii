@@ -1,0 +1,1003 @@
+/*
+ * The Trade page as an exchange's: a bar of the symbol, then a grid of panels divided by thin lines, the symbols on
+ * the left, the chart as large as the screen allows, the ticket on the right, and the account's positions, orders and
+ * history under the chart. Figures are 12 to 14 px and tabular; the last price is large and bold. Green and red are for
+ * buying and selling and for up and down; everything else is grey and white.
+ *
+ * On a phone the panels stand in one column in the order of a trade: the chart, the ticket with the two prices, the
+ * positions, and the symbols last; Buy and Sell stay at the foot of the screen until the ticket's own button is on it.
+ *
+ * Every rule here begins at `.xt`, the page, so that it stands above the older sheets' rules for the same parts.
+ */
+
+.xt {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.xt .up {
+  color: var(--buy);
+}
+.xt .down {
+  color: var(--sell);
+}
+
+/* ------------------------------------------------------------------ the symbol's bar */
+.xt .xt-symbol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 24px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.xt .xt-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.xt .xt-name h1 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.xt .xt-picker {
+  display: none;
+}
+.xt .xt-code {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.xt .xt-last {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.xt .xt-change {
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.xt .xt-change.up {
+  color: var(--buy);
+}
+.xt .xt-change.down {
+  color: var(--sell);
+}
+.xt .xt-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.xt .xt-state {
+  padding: 1px 6px;
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.xt .xt-break {
+  display: none;
+}
+.xt .xt-clock {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.xt .xt-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.xt .xt-sim {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+/* ------------------------------------------------------------------ the grid of panels */
+.xt .xt-grid {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) 320px;
+  grid-template-rows: max(440px, calc(100vh - 360px)) auto;
+  grid-template-areas:
+    'list chart order'
+    'list panels order';
+  gap: 1px;
+  background: var(--line);
+}
+.xt .xt-grid > * {
+  min-width: 0;
+  background: var(--panel);
+}
+.xt .xt-list {
+  grid-area: list;
+}
+.xt .xt-chart {
+  grid-area: chart;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.xt .xt-order {
+  grid-area: order;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+.xt .xt-panels {
+  grid-area: panels;
+}
+
+/* ------------------------------------------------------------------ the symbols */
+.xt .symbols {
+  max-height: none;
+  margin: 0;
+  border: 0;
+  overflow: visible;
+}
+.xt .symbols section + section {
+  margin-top: 0;
+  border-top: 1px solid var(--line);
+}
+.xt .symbols h2 {
+  padding: 10px 12px 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.xt .symbols ul {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+}
+.xt .symbol-row {
+  display: grid;
+  grid-template-columns: 3.6em minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 12px;
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+.xt .symbol-row:hover {
+  background: var(--well);
+}
+.xt .symbol-row[aria-pressed='true'] {
+  background: var(--well);
+  border-left-color: var(--text);
+}
+.xt .symbol-code,
+.xt .symbol-row[aria-pressed='true'] .symbol-code {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.xt .symbol-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xt .symbol-price {
+  text-align: right;
+}
+.xt .symbol-state,
+.xt .symbol-state.state-can-close,
+.xt .symbol-state.state-can-none,
+.xt .symbol-state.state-can-frozen {
+  grid-column: 2 / -1;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-faint);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.xt .symbol-state:empty {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ the chart */
+.xt .chart {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.xt .chart-head {
+  display: flex;
+  align-items: center;
+  padding: 6px 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.xt .chart-intervals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.xt .chart-intervals button {
+  min-width: 32px;
+  min-height: 24px;
+  padding: 2px 8px;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.xt .chart-intervals button:hover {
+  color: var(--text);
+}
+.xt .chart-intervals button[aria-pressed='true'] {
+  background: var(--well);
+  color: var(--text);
+}
+.xt .chart-box {
+  position: relative;
+  flex: 1;
+  height: auto;
+  min-height: 240px;
+  border: 0;
+}
+.xt .chart-loading {
+  background: var(--panel);
+  color: var(--text-faint);
+  font-size: 13px;
+}
+.xt .chart figcaption {
+  margin: 0;
+  padding: 4px 12px 6px;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+/* ------------------------------------------------------------------ the ticket */
+.xt .ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.xt .t-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.xt .t-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 8px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.xt .t-side input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.xt .t-side-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.xt .t-side-price {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.xt .t-sell {
+  color: var(--sell);
+}
+.xt .t-buy {
+  color: var(--buy);
+}
+.xt .t-sell:has(input:checked) {
+  background: var(--sell-fill);
+  border-color: var(--sell-fill);
+  color: var(--on-fill);
+}
+.xt .t-buy:has(input:checked) {
+  background: var(--buy-fill);
+  border-color: var(--buy-fill);
+  color: var(--on-fill);
+}
+.xt .t-side:has(input:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.xt .t-spread {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+}
+.xt .t-spread-label {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.xt .t-spread-figures {
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.xt .t-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.xt .t-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.xt .t-faint {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.xt .t-value {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.xt .t-hint {
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.xt .stepper {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  overflow: hidden;
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.xt .stepper button {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+.xt .stepper button:hover:not(:disabled) {
+  background: var(--edge);
+  color: var(--text);
+}
+.xt .stepper button:disabled {
+  color: var(--text-faint);
+}
+.xt .stepper input {
+  min-width: 0;
+  padding: 7px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+.xt .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}
+.xt .chip {
+  min-height: 24px;
+  padding: 2px 8px;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.xt .chip[aria-pressed='true'] {
+  background: var(--well);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.xt .ticket input[type='range'] {
+  width: 100%;
+  margin: 2px 0;
+  accent-color: var(--text);
+}
+.xt .t-max {
+  min-height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.xt .t-slippage select {
+  padding: 3px 6px;
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+}
+.xt .t-slippage-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.xt .t-fold {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.xt .t-fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+.xt .t-fold-head::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+}
+.xt .t-fold-head[aria-expanded='true']::after {
+  transform: rotate(-135deg) translateY(-1px);
+}
+.xt .t-fold-head > span:first-child {
+  margin-right: auto;
+}
+.xt .t-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.xt .levels-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.xt .levels-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.xt .levels-inputs input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 13px;
+}
+/* A field that cannot be read is edged in the text's own colour: red is for selling and for a fall. */
+.xt input[aria-invalid='true'] {
+  border-color: var(--text);
+}
+
+.xt .t-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.xt .t-summary div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.xt .t-summary dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-faint);
+}
+.xt .t-summary dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.xt .t-submit {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--text);
+  border: 1px solid var(--text);
+  border-radius: 4px;
+  color: var(--ground);
+  font-size: 15px;
+  font-weight: 600;
+}
+.xt .t-submit.buy {
+  background: var(--buy-fill);
+  border-color: var(--buy-fill);
+  color: var(--on-fill);
+}
+.xt .t-submit.sell {
+  background: var(--sell-fill);
+  border-color: var(--sell-fill);
+  color: var(--on-fill);
+}
+.xt .t-submit:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.xt .t-submit.second:not(:disabled) {
+  background: none;
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.xt .t-submit:disabled {
+  background: var(--well);
+  border-color: var(--line);
+  color: var(--text-faint);
+}
+.xt .ticket-note {
+  min-height: 0;
+  margin: -4px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.xt .ticket-note:empty {
+  display: none;
+}
+.xt .declaration {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+}
+.xt .declaration input {
+  accent-color: var(--text);
+}
+.xt .opens-at {
+  padding: 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 4px;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+.xt button.small {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.xt button.quiet {
+  border-color: var(--line-strong);
+  border-radius: 3px;
+}
+
+/* What became of the last order: under the ticket, in greys. Its words say filled or rejected, not a colour. */
+.xt .xt-order .receipt {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--well);
+  border: 0;
+  border-left: 2px solid var(--text-soft);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.xt .xt-order .receipt.refused {
+  border-left-color: var(--line-strong);
+}
+.xt .xt-order .receipt h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.xt .xt-order .receipt-line {
+  font-size: 13px;
+}
+.xt .xt-order .receipt-tx,
+.xt .xt-order .receipt-rest,
+.xt .xt-order .receipt.refused p:first-of-type {
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ positions, orders and history */
+.xt .panels {
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+}
+.xt .panel-tabs {
+  display: flex;
+  gap: 24px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.xt .panel-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 8px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+.xt .panel-tabs button:hover {
+  color: var(--text);
+}
+.xt .panel-tabs button[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--brand);
+}
+.xt .panel-count {
+  padding: 0 6px;
+  background: var(--well);
+  border-radius: 8px;
+  color: var(--text-soft);
+  font-size: 11px;
+}
+.xt .panel-body {
+  padding: 4px 16px 16px;
+}
+.xt .panel-empty {
+  padding: 28px 0;
+  color: var(--text-faint);
+  font-size: 13px;
+  text-align: center;
+}
+.xt .grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.xt .grid-table th {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-faint);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.xt .grid-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.xt .grid-table th:first-child,
+.xt .grid-table td:first-child {
+  padding-left: 0;
+}
+.xt .grid-table th:last-child,
+.xt .grid-table td:last-child {
+  padding-right: 0;
+}
+.xt .grid-table .r {
+  text-align: right;
+}
+.xt .grid-table tr[aria-current='true'] td {
+  background: var(--well);
+}
+.xt .cell-link {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+.xt .cell-link:hover {
+  text-decoration: underline;
+}
+.xt .cell-actions {
+  text-align: right;
+}
+.xt .cell-actions button + button {
+  margin-left: 6px;
+}
+.xt .panel-body .levels,
+.xt .panel-body .top-up {
+  margin: 12px 0 0;
+}
+
+/* ------------------------------------------------------------------ the small "i" and its note */
+.info {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.info-button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-soft);
+}
+.info-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.info-button:hover .info-dot,
+.info-button[aria-expanded='true'] .info-dot {
+  border-color: var(--text);
+  color: var(--text);
+}
+.info-note {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: max-content;
+  max-width: min(18rem, calc(100vw - 32px));
+  padding: 8px 10px;
+  background: var(--edge);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+}
+.info-end {
+  right: -4px;
+}
+.info-start {
+  left: -4px;
+}
+
+/* ------------------------------------------------------------------ the phone's Buy and Sell */
+.xt .xt-buttons {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ a narrower screen: the symbols go under */
+@media (max-width: 1100px) {
+  .xt .xt-grid {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-areas:
+      'chart order'
+      'panels order'
+      'list list';
+  }
+  .xt .symbols {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  }
+}
+
+/* ------------------------------------------------------------------ a phone */
+@media (max-width: 760px) {
+  .xt {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  .xt .xt-symbol {
+    gap: 2px 12px;
+    padding: 8px 16px 10px;
+  }
+  .xt .xt-name h1,
+  .xt .xt-code {
+    display: none;
+  }
+  .xt .xt-picker {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 32px;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .xt .xt-picker-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .xt .xt-picker::after {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--text-soft);
+    border-bottom: 1.5px solid var(--text-soft);
+    transform: rotate(45deg) translateY(-2px);
+  }
+  /* The list itself lies over the name, unseen: a tap on the name opens it, as the phone draws a list. */
+  .xt .xt-picker select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    font-size: 16px;
+  }
+  .xt .xt-picker:has(select:focus-visible) {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .xt .xt-name {
+    max-width: 52vw;
+  }
+  .xt .xt-break {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .xt .xt-last {
+    font-size: 20px;
+  }
+  .xt .xt-session,
+  .xt .xt-clock {
+    font-size: 11px;
+  }
+  .xt .xt-session {
+    flex-wrap: wrap;
+  }
+  .xt .xt-symbol {
+    column-gap: 10px;
+  }
+  .xt .xt-where {
+    display: none;
+  }
+  .xt .panels {
+    min-height: 0;
+  }
+  .xt .panel-empty {
+    padding: 20px 0;
+  }
+  .xt .xt-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      'chart'
+      'order'
+      'panels'
+      'list';
+  }
+  .xt .chart-box {
+    flex: none;
+    height: 260px;
+  }
+  .xt .symbols {
+    display: block;
+  }
+
+  /* Positions, orders and history as cards: each line a block of its figures, each figure with its name. */
+  .xt .grid-table thead {
+    display: none;
+  }
+  .xt .grid-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .xt .grid-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+  .xt .grid-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-faint);
+  }
+  .xt .grid-table td:first-child {
+    grid-column: 1 / -1;
+  }
+  .xt .grid-table .cell-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+  .xt .grid-table tr[aria-current='true'] td {
+    background: none;
+  }
+
+  .xt .xt-buttons {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  .xt .xt-buttons[hidden] {
+    display: none;
+  }
+  .xt .xt-button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 48px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 4px;
+    color: var(--on-fill);
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .xt .xt-button.sell {
+    background: var(--sell-fill);
+  }
+  .xt .xt-button.buy {
+    background: var(--buy-fill);
+  }
+}

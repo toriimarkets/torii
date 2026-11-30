@@ -14,8 +14,6 @@
   "dependencies": {
     "@desk/sdk": "workspace:*",
     "@desk/stack": "workspace:*",
-    "@fontsource-variable/newsreader": "catalog:",
-    "@fontsource-variable/schibsted-grotesk": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@walletconnect/universal-provider": "catalog:",
     "lightweight-charts": "catalog:",
