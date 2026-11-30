@@ -25,6 +25,15 @@
   font-weight: 600;
 }
 
+/* What a disconnect could not finish: in ink, as the night's notice is, and a quiet way to put it away. */
+.notice-wallet {
+  color: var(--ink);
+  font-size: var(--text-s);
+}
+.notice-wallet .link {
+  margin-left: var(--s2);
+}
+
 /* What a visitor from the United States is told: in ink, on the page's paper, under a strong rule. */
 .notice-here {
   background: var(--paper);

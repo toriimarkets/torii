@@ -26,6 +26,7 @@ import { useConfig } from '../api/hooks.ts'
 import { walletFound } from './found.ts'
 import { Plain, problemOf } from './problems.ts'
 import { BASE_SEPOLIA, servedForLocalDesk } from './published.ts'
+import { endSession, notRetired } from './session.ts'
 import {
   holdsNot,
   walletSignMessage,
@@ -67,6 +68,9 @@ export interface Wallet {
   readonly hasBrowserWallet: boolean
   /** Why the last try to connect did not work. Null: it did, or none was made. */
   readonly problem: string | null
+  /** What the last disconnect could not finish, in a plain sentence. Null: it finished, or none was made. */
+  readonly notice: string | null
+  readonly closeNotice: () => void
   /**
    * Connects the browser's wallet. Where the browser has none, it shows where a wallet can be found instead
    * (`choosing`): a tap on "Connect a wallet" never does nothing.
@@ -148,6 +152,7 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
   const { mutate: disconnect } = useDisconnect()
   const [burner, setBurner] = useState<PrivateKeyAccount | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
 
   // What every request to a wallet is held to: the desk's configuration, against its published deployment. Until it
@@ -247,6 +252,7 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       problem,
       connect: () => {
         setProblem(null)
+        setNotice(null)
         // No wallet is asked anything before the desk's configuration holds to the published deployment.
         if (refused !== null) {
           setProblem(refused)
@@ -268,15 +274,30 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
         setChoosing(false)
       },
       connectLocal: () => {
+        setNotice(null)
         setBurner(localWallet())
       },
       disconnect: () => {
+        setProblem(null)
+        setNotice(null)
+        // The tab's session key goes at once, and the key itself signs its retirement onchain: the wallet is not
+        // asked. Where that cannot be sent, the page says so, and until when the chain would still take the key.
+        const address = burner?.address ?? connection.address
+        if (address) {
+          void endSession(address, config.data).then((ended) => {
+            if (ended?.retired === false) setNotice(notRetired(ended.until))
+          })
+        }
         if (burner) {
           forgetLocalWallet()
           setBurner(null)
           return
         }
         disconnect()
+      },
+      notice,
+      closeNotice: () => {
+        setNotice(null)
       },
       signTypedData: sign,
       signMessage: signText,
@@ -293,8 +314,10 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
     isPending,
     found,
     problem,
+    notice,
     choosing,
     refused,
+    config.data,
   ])
 
   return <WalletContext.Provider value={wallet}>{children}</WalletContext.Provider>

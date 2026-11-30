@@ -56,7 +56,7 @@ Every rounding goes against the position. Notional, margin, loss and budget usag
 | Key         | What it may do                                                                                                                                                  |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Client      | Signs orders, session keys, withdrawal requests and margin top-ups.                                                                                             |
-| Session key | Signs orders and margin top-ups for one client, up to a cap per order, until it expires or is retired.                                                          |
+| Session key | Signs orders and margin top-ups for one client, up to a cap per order, until it expires or is retired: Disconnect in the web app retires it.                    |
 | Desk signer | Signs fills. The engine holds it.                                                                                                                               |
 | Risk signer | Signs the same fills, with a different key. Rolls the day. May tighten any state or limit at once, and may pause.                                               |
 | Attestor    | Posts the daily statement.                                                                                                                                      |

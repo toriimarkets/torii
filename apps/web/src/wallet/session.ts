@@ -4,6 +4,7 @@ import {
   levelsTakenBackText,
   MARGIN_ADD_TYPES,
   PERMIT_TYPES,
+  SESSION_REVOKE_TYPES,
   SESSION_TYPES,
   WITHDRAW_TYPES,
   type Order,
@@ -13,6 +14,7 @@ import { domainOf, type ConfigView, type OrderResult } from '@desk/stack/client'
 import { keccak256, toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { desk } from '../api/desk.ts'
+import { wallClock } from '../time.ts'
 import { Plain } from './problems.ts'
 import type { Wallet } from './wallet.tsx'
 
@@ -21,8 +23,8 @@ import type { Wallet } from './wallet.tsx'
  * click and the wallet is asked once. The wallet signs what the key may do: until when, and
  * how large one order may be. The contract holds it to that.
  *
- * The key is kept for this tab only. Closing the tab forgets it, and the wallet can retire
- * it before that.
+ * The key is kept for this tab only. Closing the tab forgets it, and "Disconnect" ends it
+ * before that: the page deletes it at once, and the key signs its own retirement onchain.
  */
 export interface Session {
   readonly trader: Address
@@ -51,13 +53,52 @@ export function loadSession(trader: Address): Session | null {
   }
 }
 
-/** Forgets the session of a wallet: it has run out, or the chain does not know its key. */
+/** Forgets the session of a wallet: it has run out, the chain does not know its key, or the wallet disconnected. */
 export function forgetSession(trader: Address): void {
   try {
     sessionStorage.removeItem(slot(trader))
   } catch {
     // Nothing was kept.
   }
+}
+
+/** What became of a session key at a disconnect. Null: the tab held none of the wallet's. */
+export type Ended = { readonly retired: true } | { readonly retired: false; readonly until: bigint }
+
+/**
+ * Ends the tab's session of a wallet, as "Disconnect" does. The key leaves the tab at once, before anything is asked of
+ * anybody. Then the key itself signs its retirement, which the desk sends onchain, so that the wallet is not asked.
+ * Where the retirement cannot be signed or sent, offline or with the open API away, the key is gone from the tab all
+ * the same, and the answer says until when the chain would still take its signature.
+ */
+export async function endSession(
+  trader: Address,
+  config: ConfigView | undefined,
+): Promise<Ended | null> {
+  const session = loadSession(trader)
+  forgetSession(trader)
+  if (session === null) return null
+  try {
+    if (!config) throw new Error('the desk has not answered with its configuration')
+    const revocation = { trader, key: session.key.address }
+    const signature = await session.key.signTypedData({
+      domain: domainOf(config, 'settlement'),
+      types: SESSION_REVOKE_TYPES,
+      primaryType: 'SessionRevoke',
+      message: revocation,
+    })
+    const sent = await desk.revokeSession({ revocation, signature })
+    return sent.status === 'success'
+      ? { retired: true }
+      : { retired: false, until: session.validUntil }
+  } catch {
+    return { retired: false, until: session.validUntil }
+  }
+}
+
+/** What the page says where a disconnect deleted the tab's session key and could not retire it onchain. */
+export function notRetired(until: bigint): string {
+  return `The session key was deleted from this tab, but it could not be retired onchain just now. It stops working by itself at ${wallClock(Number(until) * 1_000)}, your time.`
 }
 
 /** Makes a session key, has the wallet sign for it, and has the relayer register it. */

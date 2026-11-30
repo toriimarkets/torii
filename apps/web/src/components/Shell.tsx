@@ -100,6 +100,14 @@ export function Shell(props: {
           </a>
         </p>
       )}
+      {wallet.notice && (
+        <p className="notice notice-wallet" role="status">
+          {wallet.notice}{' '}
+          <button type="button" className="link" onClick={wallet.closeNotice}>
+            Dismiss
+          </button>
+        </p>
+      )}
       <header className="masthead">
         <a
           className="wordmark"
