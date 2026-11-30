@@ -240,10 +240,9 @@ export function PriceChart(props: { readonly symbol: Wire<SymbolView>; readonly 
         )}
       </div>
       <figcaption>
-        The simulator's own price, in simulated time. The desk's reference price is the median of
-        its providers' quotes around it.{' '}
-        <span className="onchain">The band is the limits contract's.</span> Chart by TradingView
-        Lightweight Charts™, copyright TradingView, Inc.,{' '}
+        Simulated price, in simulated time.{' '}
+        <span className="onchain">The band is held onchain.</span> Chart by TradingView Lightweight
+        Charts™, copyright TradingView, Inc.,{' '}
         <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer noopener">
           tradingview.com
         </a>

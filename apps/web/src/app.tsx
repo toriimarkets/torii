@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { useConfig, useHere, useSymbols } from './api/hooks.ts'
+import { useAccountView, useConfig, useHere, useSymbols } from './api/hooks.ts'
+import { hasAFirstFill } from './first-fill.ts'
 import { Guard } from './components/Guard.tsx'
-import { PAGES, Shell, type PageId } from './components/Shell.tsx'
+import { Shell } from './components/Shell.tsx'
+import { PAGES, type PageId } from './pages.ts'
 import { APP_NAME, SITE_TITLE } from './name.ts'
 import { minutesToOpen, stocksShut } from './opens.ts'
 import { About } from './pages/About.tsx'
@@ -63,9 +65,15 @@ export function App() {
     const name = PAGES.find(([id]) => id === page)?.[1]
     document.title = name ? `${name} · ${SITE_TITLE}` : SITE_TITLE
   }, [page])
+  // A page is shown from its top, whichever link led to it: the one at the foot is far down the page it is on.
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [page])
   // On a local chain, `?wallet=test` starts with a wallet made in this tab: the site can be tried
   // without a wallet extension, and without touching one that is there.
   const wallet = useWallet()
+  // Start here leaves the masthead once the wallet has a first fill: the page on how the desk works keeps it.
+  const account = useAccountView(wallet.address)
   // The test wallet of a local desk: on a page built for one, whose desk names the local chain.
   const localChain = LOCAL_DESK && config.data?.chainId === 31_337
   useEffect(() => {
@@ -90,6 +98,7 @@ export function App() {
         setChosen(1)
         setPage('trade')
       }}
+      startHereInMasthead={!hasAFirstFill(account.data)}
       onStartHere={() => {
         setStartHere(true)
         setPage('trade')

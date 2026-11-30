@@ -54,7 +54,7 @@ The engine, the risk kernel, reconciliation and the relayer each read the chain 
 | Relayer        | `services/relayer`    | It sends what others signed and pays the gas, so a client needs none.                                                                                                                                                         |
 | Reconciliation | `services/recon`      | It compares the desk's records with the providers' and the chain's, and posts the daily statement.                                                                                                                            |
 | Stack          | `services/stack`      | Everything that joins the services: the open API, the calls between processes, the terminal demo, the scenario tests.                                                                                                         |
-| Web app        | `apps/web`            | A client of the open API and of nothing else.                                                                                                                                                                                 |
+| Web app        | `apps/web`            | The web app asks the open API and nothing else, except the WalletConnect relay when the user has picked WalletConnect, including reconnecting a WalletConnect session they started earlier.                                   |
 
 ## An order becomes a fill
 
@@ -158,7 +158,7 @@ A request to a node costs money, so a service asks the chain for everything one 
 
 ## The web app
 
-A static site. It asks the open API and nothing else: it reads no chain and holds no wallet's key. A visitor takes the faucet's grant and deposits it with a permit, signs once for a session key, which the tab keeps, and then trades with one click while the relayer pays the gas. Quotes carry the desk's signature. The page checks every one against the desk's signer and says so if one does not check.
+A static site. The web app asks the open API and nothing else, except the WalletConnect relay when the user has picked WalletConnect, including reconnecting a WalletConnect session they started earlier. It reads no chain and holds no wallet's key. A visitor takes the faucet's grant and deposits it with a permit, signs once for a session key, which the tab keeps, and then trades with one click while the relayer pays the gas. Quotes carry the desk's signature. The page checks every one against the desk's signer and says so if one does not check.
 
 It has eight pages:
 

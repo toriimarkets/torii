@@ -20,7 +20,7 @@ import {
 } from '../components/Ticket.tsx'
 import { TopUp } from '../components/TopUp.tsx'
 import { price, unitOf, usd, whole } from '../format.ts'
-import { noPriceLine } from '../largest.ts'
+import { largestSize, noPriceLine } from '../largest.ts'
 import { nowOf } from '../now.ts'
 import { minutesToOpen, stocksShut } from '../opens.ts'
 import { reachInWords } from '../reach.ts'
@@ -43,7 +43,11 @@ import { Plain, problemOf } from '../wallet/problems.ts'
 import { LOCAL_DESK, useWallet } from '../wallet/wallet.tsx'
 
 const FX = 1
-const STRESS_TEXT = ['', 'On alert', 'Near its limit', 'Locked at its limit'] as const
+/** What a symbol's level says to a client: that it is near its daily limit, or locked at it. Below that, nothing. */
+const AT_THE_LIMIT: Readonly<Partial<Record<number, string>>> = {
+  2: 'Near its limit',
+  3: 'Locked at its limit',
+}
 
 /**
  * The Trade page: the symbols on the left; the chosen symbol's two prices from the client's side, its chart and its
@@ -78,6 +82,7 @@ export function Trade(props: {
     result: Wire<OrderResult>
     isBuy: boolean
     symbolId: number
+    size: bigint
   } | null>(null)
 
   const account = useAccountView(wallet.address, ordering)
@@ -206,7 +211,7 @@ export function Trade(props: {
     void act(async () => {
       try {
         const result = await placeOrder(session, config, { symbolId, ...order, reduceOnly })
-        setLast({ result, isBuy: order.isBuy, symbolId })
+        setLast({ result, isBuy: order.isBuy, symbolId, size: order.size })
         // The levels hold a request to close the position, which the wallet signs once the position stands.
         if (levels && result.status === 'filled') {
           await queryClient.invalidateQueries({ queryKey: ['account'] })
@@ -228,10 +233,8 @@ export function Trade(props: {
     })
   }
 
-  // An order that the desk hedges first is locked onchain before the hedge: the margin a fill can need
-  // is set aside, and from then on the fill cannot fail for anything of the client's.
-  const lockedNow = account.data?.lockedForOrders.some((one) => one.symbolId === symbol.id)
-  const busyText = ordering && lockedNow ? 'Margin locked. Hedging…' : undefined
+  // While an order is under way the ticket says so as an exchange does: it is filling.
+  const busyText = ordering ? 'Filling…' : undefined
 
   const fxMark = symbols.symbols.find((one) => one.id === FX)?.mark ?? null
   const mark = symbol.mark === null ? null : BigInt(symbol.mark)
@@ -302,8 +305,8 @@ export function Trade(props: {
             </div>
             <p className="board-state">
               <span className={`state state-can-${now.can}`}>{now.label}</span>
-              {symbol.stress > 0 && now.can !== 'frozen' && (
-                <span className="state">{STRESS_TEXT[symbol.stress]}</span>
+              {AT_THE_LIMIT[symbol.stress] !== undefined && now.can !== 'frozen' && (
+                <span className="state">{AT_THE_LIMIT[symbol.stress]}</span>
               )}
               {now.why && <span className="board-why">{now.why}</span>}
             </p>
@@ -425,7 +428,7 @@ export function Trade(props: {
               />
               <figcaption>
                 <span className="onchain">
-                  The band of simulated day {symbol.band.day}, as the limits contract holds it.
+                  The band of simulated day {symbol.band.day}, held onchain.
                 </span>{' '}
                 {symbol.kind === 'stock'
                   ? 'A stock cannot trade outside it, and a position posts enough margin to reach its far end.'
@@ -542,6 +545,7 @@ export function Trade(props: {
               kind={symbol.kind}
               name={symbol.name}
               chainId={config.chainId}
+              sizes={{ ordered: last.size, largest: largestSize(symbol, last.isBuy) }}
             />
           )}
         </section>

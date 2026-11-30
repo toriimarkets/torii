@@ -64,13 +64,7 @@ export function SymbolList(props: {
                       <span className="symbol-name">{symbol.name}</span>
                       <span className="symbol-price num">{price(symbol.mark, symbol.kind)}</span>
                       <span className={`symbol-state state-can-${now.can}`}>
-                        {now.can === 'open'
-                          ? symbol.stress >= 2
-                            ? 'Near limit'
-                            : symbol.stress === 1
-                              ? 'Alert'
-                              : ''
-                          : now.label}
+                        {now.can === 'open' ? (symbol.stress >= 2 ? 'Near limit' : '') : now.label}
                       </span>
                     </button>
                   </li>

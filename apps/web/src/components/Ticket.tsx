@@ -12,6 +12,7 @@ import {
   whole,
 } from '../format.ts'
 import { largestSize, noPriceLine } from '../largest.ts'
+import { openingWhy } from '../now.ts'
 import { STOCKS_OPEN_AT } from '../opens.ts'
 import { orderFigures, usedUpWords } from '../ticket-math.ts'
 import type { AccountView, SymbolView, Wire } from '../types.ts'
@@ -187,7 +188,7 @@ export function Ticket(props: {
           : shown === null
             ? 'The desk shows no price for this size.'
             : closed
-              ? symbol.opening.why
+              ? openingWhy(symbol)
               : short
                 ? 'The margin is more than your free collateral.'
                 : levelWhy
@@ -455,7 +456,7 @@ export function Ticket(props: {
         </div>
         {setAside !== undefined && (
           <div>
-            <dt>Locked for your order</dt>
+            <dt>Margin held for your order</dt>
             <dd className="num">{usd(BigInt(setAside.amount))}</dd>
           </div>
         )}
@@ -505,7 +506,7 @@ export function Ticket(props: {
           (props.step === null
             ? withLevels
               ? 'One click, and then your wallet signs once for the levels.'
-              : 'One click. Your session key signs, and the relayer pays the gas.'
+              : 'One click. Your session key signs, and you pay no gas.'
             : stepNote(props.step, props.declares)))
         )}
       </p>
@@ -531,5 +532,5 @@ function stepNote(step: Exclude<Step, null>, declares: boolean): string {
       ? 'Your wallet signs once, for a key that lives in this tab for an hour and may place orders of up to 250,000 each. The key then signs your declaration, which the desk keeps with your wallet address and the time.'
       : 'Your wallet signs for a key that lives in this tab for an hour and may place orders of up to 250,000 each.'
   }
-  return 'The faucet gives an address 5,000 test collateral once. Your wallet signs a permit, and the relayer deposits it.'
+  return 'The faucet gives an address 5,000 test collateral once. Your wallet signs a permit, and the desk deposits it for you, with no gas to pay.'
 }

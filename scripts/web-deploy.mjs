@@ -6,13 +6,16 @@
  *   pnpm web:deploy --dry-run     says what it would do
  *   pnpm web:deploy
  *
- * It reads four settings of `.env`, which `scripts/with-env.mjs` hands it:
+ * It reads five settings of `.env`, which `scripts/with-env.mjs` hands it:
  *
- *   WEB_PROJECT_NAME      the project on the static host
- *   WEB_API_URL           where the open API is, for the built page and its content policy.
- *                         Without it: https://<HOST_APP_PREFIX>-engine.fly.dev
- *   GEO_BLOCK             true uploads the function that keeps the listed countries off the site
- *   GEO_BLOCK_COUNTRIES   two-letter codes, with commas. Without it: US
+ *   WEB_PROJECT_NAME          the project on the static host
+ *   WEB_API_URL               where the open API is, for the built page and its content policy.
+ *                             Without it: https://<HOST_APP_PREFIX>-engine.fly.dev
+ *   WALLETCONNECT_PROJECT_ID  the project of WalletConnect's that a wallet on another device or in
+ *                             another app connects through. It ships in the page. Without it the page
+ *                             offers no WalletConnect, and its content policy names no relay
+ *   GEO_BLOCK                 true uploads the function that keeps the listed countries off the site
+ *   GEO_BLOCK_COUNTRIES       two-letter codes, with commas. Without it: US
  *
  * The host's tool finds a `functions` directory where it is run. So the upload runs in a
  * directory made for it, which holds that function when GEO_BLOCK is true and nothing when it
@@ -52,6 +55,10 @@ if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(apiUrl)) {
     'WEB_API_URL is not set to an https address, and there is no HOST_APP_PREFIX to make one from.',
   )
 }
+const walletConnect = setting('WALLETCONNECT_PROJECT_ID')
+if (walletConnect !== undefined && !/^[0-9a-f]{32}$/.test(walletConnect)) {
+  stop('WALLETCONNECT_PROJECT_ID is the 32 hexadecimal digits of a project of WalletConnect’s.')
+}
 const geoBlock = process.env.GEO_BLOCK === 'true'
 const countries = (setting('GEO_BLOCK_COUNTRIES') ?? 'US')
   .split(',')
@@ -63,6 +70,11 @@ if (geoBlock && (countries.length === 0 || countries.some((one) => !/^[A-Z]{2}$/
 
 console.log(`The site is built for the open API at ${apiUrl}.`)
 console.log(
+  walletConnect
+    ? 'WalletConnect is offered, with the project in WALLETCONNECT_PROJECT_ID.'
+    : 'WALLETCONNECT_PROJECT_ID is not set: the page offers no WalletConnect.',
+)
+console.log(
   geoBlock
     ? `GEO_BLOCK is on: visitors from ${countries.join(', ')} are shown a notice in place of the site. Every request to the site is then counted by the host.`
     : 'GEO_BLOCK is off: the site is files, and nobody is kept from it.',
@@ -71,16 +83,23 @@ const dist = path.join(root, 'apps/web/dist')
 const upload = [cli, 'pages', 'deploy', dist, '--project-name', project, '--branch', 'main']
 if (dryRun) {
   console.log('\n--dry-run. It would run:')
-  console.log(`  VITE_API_URL=${apiUrl} pnpm --filter @desk/web build`)
+  console.log(
+    `  VITE_API_URL=${apiUrl}${walletConnect ? ' VITE_WALLETCONNECT_PROJECT_ID=<WALLETCONNECT_PROJECT_ID>' : ''} pnpm --filter @desk/web build`,
+  )
   console.log(`  ${upload.join(' ')}`)
   process.exit(0)
 }
 
-// The build is given where the API is, and nothing else of `.env`.
+// The build is given where the API is and WalletConnect's project, and nothing else of `.env`.
 const build = spawnSync('pnpm', ['--filter', '@desk/web', 'build'], {
   cwd: root,
   stdio: 'inherit',
-  env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', VITE_API_URL: apiUrl },
+  env: {
+    PATH: process.env.PATH ?? '',
+    HOME: process.env.HOME ?? '',
+    VITE_API_URL: apiUrl,
+    ...(walletConnect ? { VITE_WALLETCONNECT_PROJECT_ID: walletConnect } : {}),
+  },
 })
 if (build.status !== 0) stop('the build failed. Nothing was uploaded.')
 if (!existsSync(path.join(dist, 'index.html'))) stop('the build left no index.html.')

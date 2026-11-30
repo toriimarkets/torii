@@ -5,6 +5,7 @@ import { explorerTx } from '../api/desk.ts'
 import { useQuotes } from '../api/hooks.ts'
 import { leverage as showLeverage, price, unitOf, usd, whole } from '../format.ts'
 import { largestSize, noPriceLine } from '../largest.ts'
+import { openingWhy } from '../now.ts'
 import { stocksShut } from '../opens.ts'
 import { orderFigures, usedUpWords } from '../ticket-math.ts'
 import type { AccountView, OrderResult, SymbolsView, Wire } from '../types.ts'
@@ -110,7 +111,7 @@ export function StartHere(props: {
       : largest === null || size > largest
         ? noPriceLine(symbol, props.symbols.phase, 'buy')
         : !symbol.opening.open
-          ? symbol.opening.why
+          ? openingWhy(symbol)
           : figures.worstPrice === null
             ? 'The desk shows no price for this size right now.'
             : figures.margin !== null && free !== null && figures.margin > free
@@ -180,7 +181,7 @@ export function StartHere(props: {
             {number === 1
               ? 'Connect a wallet. You sign; you never send a transaction and never pay gas.'
               : number === 2
-                ? 'The faucet gives an address 5,000 test collateral once. Your wallet signs a permit, and the relayer deposits it.'
+                ? 'The faucet gives an address 5,000 test collateral once. Your wallet signs a permit, and the desk deposits it for you, with no gas to pay.'
                 : props.declares
                   ? 'One signature of your wallet starts a session: a key that lives in this tab for an hour and signs your orders. The key then signs your declaration.'
                   : 'One signature of your wallet starts a session: a key that lives in this tab for an hour and signs your orders.'}
@@ -354,13 +355,13 @@ export function StartHere(props: {
             <p className="hint">{usedUpWords(figures.usedUpAt, symbol)}</p>
           )}
           <button type="submit" className="primary" disabled={props.busy || why !== null}>
-            {props.busy ? 'Working…' : `Buy ${size === null ? '' : whole(size)} ${name}`}
+            {props.busy ? 'Filling…' : `Buy ${size === null ? '' : whole(size)} ${name}`}
           </button>
           <p className="ticket-note" role="status">
             {props.problem !== null ? (
               <ProblemNote text={props.problem} />
             ) : (
-              (why ?? 'One click. Your session key signs, and the relayer pays the gas.')
+              (why ?? 'One click. Your session key signs, and you pay no gas.')
             )}
           </p>
           {size !== null && largest !== null && size > largest && (

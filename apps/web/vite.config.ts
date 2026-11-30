@@ -6,28 +6,40 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 const LOCAL_API = 'http://127.0.0.1:8787'
 
 /**
+ * WalletConnect's relay, the one host a page built with a WalletConnect project asks besides the open API. Its provider
+ * names others: its verify service, which it loads in a frame, its telemetry, which the page turns off, and a node for
+ * reads, which the page makes none of. The policy allows none of them.
+ */
+export const WALLETCONNECT_RELAY = 'wss://relay.walletconnect.org'
+
+/**
  * What the built page may load and whom it may ask.
  *
  * The web app is a client of the open API and of nothing else, and this is where the
  * browser is told so: scripts, styles, fonts and images come from the site itself, and a
- * request goes to the open API or nowhere. The policy is written into the page at build
- * time, because the API's address is known then. A page that is being developed has none:
- * the development server reloads modules in ways the policy would refuse.
+ * request goes to the open API or nowhere, but for WalletConnect's relay in a page built with
+ * a project of WalletConnect's. The policy is written into the page at build time, because
+ * the API's address is known then. A page that is being developed has none: the development
+ * server reloads modules in ways the policy would refuse.
  */
-function contentPolicy(apiUrl: string): Plugin {
+export function contentPolicyOf(apiUrl: string, walletConnect: boolean): string {
   const api = new URL(apiUrl)
   const stream = `${api.protocol === 'https:' ? 'wss:' : 'ws:'}//${api.host}`
-  const policy = [
+  return [
     "default-src 'none'",
     "script-src 'self'",
     // The band ruler places its marks with style attributes.
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data:",
-    `connect-src ${api.origin} ${stream}`,
+    `connect-src ${api.origin} ${stream}${walletConnect ? ` ${WALLETCONNECT_RELAY}` : ''}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; ')
+}
+
+function contentPolicy(apiUrl: string, walletConnect: boolean): Plugin {
+  const policy = contentPolicyOf(apiUrl, walletConnect)
   return {
     name: 'desk-content-policy',
     apply: 'build',
@@ -61,7 +73,14 @@ function serviceName(): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   return {
-    plugins: [react(), serviceName(), contentPolicy(env.VITE_API_URL ?? LOCAL_API)],
+    plugins: [
+      react(),
+      serviceName(),
+      contentPolicy(
+        env.VITE_API_URL ?? LOCAL_API,
+        (env.VITE_WALLETCONNECT_PROJECT_ID ?? '') !== '',
+      ),
+    ],
     define: { 'import.meta.env.VITE_APP_NAME': JSON.stringify(APP_NAME) },
     server: { port: 5173, strictPort: true },
     // No source map while the repository is private: a map carries the sources of every file in the

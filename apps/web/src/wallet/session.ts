@@ -11,8 +11,10 @@ import {
   type Wire,
 } from '@desk/sdk/client'
 import { domainOf, type ConfigView, type OrderResult } from '@desk/stack/client'
-import { keccak256, toHex, type Address, type Hex } from 'viem'
+import { getAddress, isAddress, keccak256, toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
+import type { Config } from 'wagmi'
+import { watchConnection } from 'wagmi/actions'
 import { desk } from '../api/desk.ts'
 import { wallClock } from '../time.ts'
 import { Plain } from './problems.ts'
@@ -38,7 +40,34 @@ const SESSION_SECONDS = 3_600
 const MAX_NOTIONAL = 250_000n * 1_000_000n
 const ORIGIN = keccak256(toHex('web app'))
 
-const slot = (trader: Address): string => `desk.session.${trader.toLowerCase()}`
+/** Where the tab keeps a wallet's session key. */
+const SLOT = 'desk.session.'
+const slot = (trader: Address): string => `${SLOT}${trader.toLowerCase()}`
+/** Where the tab keeps the list of the wallets it holds a session key for, so that a disconnect ends each of them. */
+const HELD = 'desk.sessions'
+
+/** The wallets this tab holds a session key for: by its list, and by what its storage shows where it says so. */
+function heldTraders(): string[] {
+  const found = new Set<string>()
+  try {
+    const listed: unknown = JSON.parse(sessionStorage.getItem(HELD) ?? '[]')
+    if (Array.isArray(listed)) {
+      for (const one of listed) if (typeof one === 'string') found.add(one.toLowerCase())
+    }
+  } catch {
+    // A list that cannot be read names nobody.
+  }
+  try {
+    // The storage itself says what it holds, a key that an earlier page of this tab kept without a list among them.
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const name = sessionStorage.key(index)
+      if (name?.startsWith(SLOT)) found.add(name.slice(SLOT.length))
+    }
+  } catch {
+    // A storage that does not say what it holds.
+  }
+  return [...found]
+}
 
 /** The session of a wallet that this tab still holds, if it has not run out. */
 export function loadSession(trader: Address): Session | null {
@@ -57,6 +86,9 @@ export function loadSession(trader: Address): Session | null {
 export function forgetSession(trader: Address): void {
   try {
     sessionStorage.removeItem(slot(trader))
+    const rest = heldTraders().filter((one) => one !== trader.toLowerCase())
+    if (rest.length === 0) sessionStorage.removeItem(HELD)
+    else sessionStorage.setItem(HELD, JSON.stringify(rest))
   } catch {
     // Nothing was kept.
   }
@@ -66,15 +98,12 @@ export function forgetSession(trader: Address): void {
 export type Ended = { readonly retired: true } | { readonly retired: false; readonly until: bigint }
 
 /**
- * Ends the tab's session of a wallet, as "Disconnect" does. The key leaves the tab at once, before anything is asked of
- * anybody. Then the key itself signs its retirement, which the desk sends onchain, so that the wallet is not asked.
- * Where the retirement cannot be signed or sent, offline or with the open API away, the key is gone from the tab all
- * the same, and the answer says until when the chain would still take its signature.
+ * Ends one session key of the tab. The key leaves the tab at once, before anything is asked of anybody. Then the key
+ * itself signs its retirement, which the desk sends onchain, so that the wallet is not asked. Where the retirement
+ * cannot be signed or sent, offline or with the open API away, the key is gone from the tab all the same, and the
+ * answer says until when the chain would still take its signature.
  */
-export async function endSession(
-  trader: Address,
-  config: ConfigView | undefined,
-): Promise<Ended | null> {
+async function endOne(trader: Address, config: ConfigView | undefined): Promise<Ended | null> {
   const session = loadSession(trader)
   forgetSession(trader)
   if (session === null) return null
@@ -94,6 +123,57 @@ export async function endSession(
   } catch {
     return { retired: false, until: session.validUntil }
   }
+}
+
+/**
+ * Ends the tab's session keys, as the page does whenever it sees the wallet leave: "Disconnect", a session ended from
+ * the wallet app, or an account switched away. That is the wallet's own key and every other key the tab holds, for
+ * every account. Each key leaves the tab at once, before anything is asked of anybody, and then signs its own
+ * retirement. The answer is null where the tab held no key, retired where every retirement was sent, and otherwise
+ * not, with the latest time until which a key that was not retired would still be taken.
+ */
+export async function endSession(
+  trader: Address | undefined,
+  config: ConfigView | undefined,
+): Promise<Ended | null> {
+  // A name under the keys' prefix that is no address names no key: it is passed over, and every key is still ended.
+  const traders = new Set<string>(heldTraders().filter((one) => isAddress(one, { strict: false })))
+  if (trader !== undefined) traders.add(trader.toLowerCase())
+  const endings = [...traders].map((one) => endOne(getAddress(one), config))
+  const ended = (await Promise.all(endings)).filter((one): one is Ended => one !== null)
+  if (ended.length === 0) return null
+  let until: bigint | null = null
+  for (const one of ended) {
+    if (!one.retired && (until === null || one.until > until)) until = one.until
+  }
+  return until === null ? { retired: true } : { retired: false, until }
+}
+
+/**
+ * Has the page end every session key of the tab whenever it sees the wallet leave, however that came about: the page
+ * goes from connected to connected as nobody ("Disconnect", the wallet that ended the connection itself, a WalletConnect
+ * session that its owner ended in the wallet app, where the page's button is not pressed); the wallet switches the page
+ * to another account; or a load after which the wallet does not come back, where the page goes from connecting again
+ * to the wallet of the last load to connected as nobody. That is how a page learns of a session ended while it was
+ * closed, asleep or offline, and a wallet that is slow to come back signs once more. A page that loads with no wallet
+ * of a last load to come back to, and one that connects, end nothing. Answers the function that stops it.
+ */
+export function endSessionsWhenTheWalletLeaves(
+  wagmi: Config,
+  deskConfig: () => ConfigView | undefined,
+  told: (ended: Ended | null) => void,
+): () => void {
+  return watchConnection(wagmi, {
+    onChange(now, before) {
+      if (before.status !== 'connected' && before.status !== 'reconnecting') return
+      const gone = now.status === 'disconnected'
+      const switched =
+        before.status === 'connected' &&
+        now.status === 'connected' &&
+        now.address.toLowerCase() !== before.address.toLowerCase()
+      if (gone || switched) void endSession(before.address, deskConfig()).then(told)
+    },
+  })
 }
 
 /** What the page says where a disconnect deleted the tab's session key and could not retire it onchain. */
@@ -121,6 +201,10 @@ export async function startSession(wallet: Wallet, config: ConfigView): Promise<
     sessionStorage.setItem(
       slot(trader),
       JSON.stringify({ key: secret, validUntil: validUntil.toString() }),
+    )
+    sessionStorage.setItem(
+      HELD,
+      JSON.stringify([...new Set([...heldTraders(), trader.toLowerCase()])]),
     )
   } catch {
     // A browser that keeps nothing still trades until the tab is reloaded.

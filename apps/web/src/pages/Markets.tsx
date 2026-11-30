@@ -7,7 +7,6 @@ import { simTime } from '../time.ts'
 import type { ConfigView, SymbolsView, SymbolView, Wire } from '../types.ts'
 import { useRulerSize } from '../useRulerSize.ts'
 
-const STRESS = ['As usual', 'On alert', 'Near its limit', 'Locked at its limit'] as const
 const STOCKS_MAY = {
   open: 'Open',
   reduced: 'Open, smaller size, wider spread',
@@ -129,14 +128,13 @@ export function Markets(props: {
 
       <Section
         title="Every symbol"
-        note="What a client can do now is the state the limits contract holds, narrowed by the session and by what the risk kernel sees."
+        note="What you can do in each symbol right now: open and close, close only, or nothing."
       >
         <table className="ledger stacks heads-wrap">
           <thead>
             <tr>
               <th>Symbol</th>
               <th>Now</th>
-              <th>Stress level</th>
               <th className="r">Reference price</th>
               <th className="r" title="What the desk buys at">
                 You sell at
@@ -161,7 +159,6 @@ export function Markets(props: {
                   <td data-label="Now" className={now.can === 'open' ? undefined : 'strong'}>
                     {now.label}
                   </td>
-                  <td data-label="Stress level">{STRESS[symbol.stress]}</td>
                   <td data-label="Reference price" className="r num">
                     {price(symbol.mark, symbol.kind)}
                   </td>
@@ -194,7 +191,7 @@ export function Markets(props: {
 
       <Section
         title="The band of each stock"
-        note="From limit down to limit up, as the limits contract holds it for the day, with the price on it. A second line under a ruler is tomorrow's band, once it is announced."
+        note="From limit down to limit up for the day, held onchain, with the price on it. A second line under a ruler is tomorrow's band, once it is announced."
       >
         <div className="rulers">
           {stocks.map((symbol) => (

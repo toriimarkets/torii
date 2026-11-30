@@ -30,10 +30,10 @@ const SESSION_WORDS: Readonly<Record<string, string>> = {
 }
 
 /**
- * Why the desk's spread is wider than the day's usual right now, in one line, from what the engine says widens it:
- * the session, an alert, a price that moves more than usual. Null where nothing does. On an alert the largest sizes are
- * not quoted, and the line says so: "On alert: wider spread, fewer sizes." The session widens a spread and quotes the
- * same sizes.
+ * Why the desk's spread is wider than the day's usual right now, in one line, from what the open API says widens it:
+ * the session, a price that moves more than usual, an alert of the desk's. Null where nothing does. A client's screen
+ * does not name the alert: the line says what it does, that the largest sizes are not quoted, "Wider spread and fewer
+ * sizes for now." The session widens a spread and quotes the same sizes.
  */
 export function widerWhy(symbol: Wire<Pick<SymbolView, 'spread'>>, phase: string): string | null {
   const { pct, volPct, sessionPct, eventPct } = symbol.spread
@@ -41,11 +41,10 @@ export function widerWhy(symbol: Wire<Pick<SymbolView, 'spread'>>, phase: string
   const alert = BigInt(eventPct) > 100n
   const causes = [
     ...(BigInt(sessionPct) > 100n ? [SESSION_WORDS[phase] ?? 'This session'] : []),
-    ...(alert ? ['on alert'] : []),
     ...(BigInt(volPct) > 100n ? ['a fast market'] : []),
   ]
-  if (causes.length === 0) return null
+  if (causes.length === 0) return alert ? 'Wider spread and fewer sizes for now.' : null
   const head = causes.join(', ')
   const cause = `${head.charAt(0).toUpperCase()}${head.slice(1)}`
-  return `${cause}: wider spread${alert ? ', fewer sizes' : ''}.`
+  return `${cause}: wider spread${alert ? ', and fewer sizes for now' : ''}.`
 }

@@ -21,9 +21,13 @@ describe('a spread', () => {
     expect(widerWhy({ spread: { ...usual, pct: '150', sessionPct: '150' } }, 'night')).toBe(
       'Night: wider spread.',
     )
+    // An alert of the desk's is not named: the line says what it does.
     expect(widerWhy({ spread: { ...usual, pct: '150', eventPct: '150' } }, 'morning')).toBe(
-      'On alert: wider spread, fewer sizes.',
+      'Wider spread and fewer sizes for now.',
     )
+    expect(
+      widerWhy({ spread: { ...usual, pct: '200', sessionPct: '150', eventPct: '150' } }, 'night'),
+    ).toBe('Night: wider spread, and fewer sizes for now.')
     expect(
       widerWhy({ spread: { ...usual, pct: '240', sessionPct: '125', volPct: '190' } }, 'lunch'),
     ).toBe('Lunch break, a fast market: wider spread.')

@@ -3,18 +3,25 @@
  *
  * The connector for one exists in every browser, with or without a wallet behind it, so that
  * a wallet has something to announce itself to. Asking each connector for its provider tells
- * the two apart. A connector that fails to answer has none.
+ * the two apart. A connector that fails to answer has none. Only the browser's own are asked:
+ * WalletConnect's provider is there whatever the browser holds, and is loaded when a visitor
+ * picks it, not to find a wallet.
  */
 export async function walletFound(
-  connectors: readonly { readonly getProvider: () => Promise<unknown> }[],
+  connectors: readonly {
+    readonly type: string
+    readonly getProvider: () => Promise<unknown>
+  }[],
 ): Promise<boolean> {
   const each = await Promise.all(
-    connectors.map((connector) =>
-      connector.getProvider().then(
-        (provider) => provider !== undefined && provider !== null,
-        () => false,
+    connectors
+      .filter((connector) => connector.type === 'injected')
+      .map((connector) =>
+        connector.getProvider().then(
+          (provider) => provider !== undefined && provider !== null,
+          () => false,
+        ),
       ),
-    ),
   )
   return each.some(Boolean)
 }

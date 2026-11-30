@@ -1,4 +1,5 @@
 import { ApiError } from '@desk/sdk/client'
+import { inPlainWords, speaksOfTheInside } from '../plain.ts'
 
 /** A message written for the visitor: it is shown as it is. */
 export class Plain extends Error {
@@ -49,13 +50,28 @@ const BY_CODE: ReadonlyMap<number, string> = new Map([
 /** Of a refusal for the parameters, the one a wallet gives when it is on another network than the signature names. */
 const ANOTHER_NETWORK = /chainId/i
 
+/** What an answer of the open API is told by where its own words speak of the desk's inner workings: its code. */
+const FROM_THE_DESK: Readonly<Partial<Record<string, string>>> = {
+  RATE_LIMIT: 'Too many requests at once. Please wait a moment and try again.',
+  REFUSED: 'This was not accepted. Please try again.',
+  NOT_SENT: 'This could not be sent just now. Please try again.',
+  INTERNAL: 'Something went wrong at the desk. Please try again in a moment.',
+}
+
 /**
  * What a visitor is told when something fails: a sentence, never a library's or a wallet's own words, and one that
- * says it can be tried again. The site's own messages and the desk's are written for the visitor and are shown as they
- * are. A wallet's refusal is told by its code. A request that reached nobody, and anything else, is said plainly.
+ * says it can be tried again. The site's own messages are written for the visitor and are shown as they are, and so
+ * are the desk's, with any word of the desk's inner workings replaced and everything else kept, or told by its code
+ * where the words would still speak of them. A wallet's refusal
+ * is told by its code. A request that reached nobody, and anything else, is said plainly.
  */
 export function plainProblem(error: unknown): string {
-  if (error instanceof Plain || error instanceof ApiError) return error.message
+  if (error instanceof Plain) return error.message
+  if (error instanceof ApiError) {
+    // The desk's words of its inside are replaced, and the rest is kept, until when a caller is turned away above all.
+    const said = inPlainWords(error.message)
+    return speaksOfTheInside(said) ? (FROM_THE_DESK[error.code] ?? OTHERWISE) : said
+  }
   const code = codeOf(error)
   if (code !== undefined) {
     if (code === -32602 && error instanceof Error && ANOTHER_NETWORK.test(error.message)) {

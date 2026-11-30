@@ -389,7 +389,6 @@ button.band-toggle {
   gap: var(--s3);
   font-size: var(--text-l);
 }
-.receipt-hedge,
 .receipt-tx,
 .receipt-rest {
   color: var(--ink-soft);

@@ -10,7 +10,17 @@ import { domainOf, type ConfigView } from '@desk/stack/client'
 import { recoverTypedDataAddress, type Address, type Hex } from 'viem'
 import { baseSepolia } from 'viem/chains'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { endSession, loadSession, notRetired, startSession } from '../src/wallet/session.ts'
+import { createConfig, http } from 'wagmi'
+import { connect, disconnect } from 'wagmi/actions'
+import { mock } from 'wagmi/connectors'
+import {
+  endSession,
+  endSessionsWhenTheWalletLeaves,
+  loadSession,
+  notRetired,
+  startSession,
+  type Ended,
+} from '../src/wallet/session.ts'
 import type { Wallet } from '../src/wallet/wallet.tsx'
 
 const sent = vi.hoisted(() => ({ revoke: vi.fn() }))
@@ -23,6 +33,7 @@ vi.mock('../src/api/desk.ts', () => ({
 }))
 
 const ALICE = '0xA0a0a0A0A0A0a0a0A0A0a0A0a0A0a0A0A0A0a0a0'
+const BOB = '0xB0B0b0B0B0B0B0b0B0B0B0b0b0b0b0B0b0b0B0B0'
 const CONFIG = {
   chainId: baseSepolia.id,
   domains: {
@@ -33,10 +44,12 @@ const CONFIG = {
     },
   },
 } as unknown as ConfigView
-const WALLET = {
-  address: ALICE,
-  signTypedData: () => Promise.resolve(`0x${'11'.repeat(65)}`),
-} as unknown as Wallet
+const walletOf = (address: Address): Wallet =>
+  ({
+    address,
+    signTypedData: () => Promise.resolve(`0x${'11'.repeat(65)}`),
+  }) as unknown as Wallet
+const WALLET = walletOf(ALICE)
 
 /** The tab's storage. */
 function tab(): Map<string, string> {
@@ -106,5 +119,109 @@ describe('a disconnect', () => {
     expect(notRetired(1_800_000_000n)).toMatch(
       /^The session key was deleted from this tab, but it could not be retired onchain just now\. It stops working by itself at \d\d:\d\d:\d\d, your time\.$/,
     )
+  })
+})
+
+describe('every key the tab holds', () => {
+  beforeEach(() => {
+    sent.revoke.mockReset()
+  })
+
+  it('goes at once at a disconnect, and each signs its own retirement', async () => {
+    const kept = tab()
+    const alice = await startSession(WALLET, CONFIG)
+    const bob = await startSession(walletOf(BOB), CONFIG)
+    sent.revoke.mockResolvedValue({ status: 'success', txHash: `0x${'22'.repeat(32)}` })
+    // The connected wallet's key, and with it every other the tab holds.
+    const ending = endSession(BOB, CONFIG)
+    // Every key, and the tab's list of them, gone before anything was asked of anybody.
+    expect(kept.size).toBe(0)
+    expect(await ending).toEqual({ retired: true })
+    const signers = await Promise.all(
+      (
+        sent.revoke.mock.calls as [
+          { revocation: { trader: Address; key: Address }; signature: Hex },
+        ][]
+      ).map(([body]) =>
+        recoverTypedDataAddress({
+          domain: domainOf(CONFIG, 'settlement'),
+          types: SESSION_REVOKE_TYPES,
+          primaryType: 'SessionRevoke',
+          message: body.revocation,
+          signature: body.signature,
+        }),
+      ),
+    )
+    expect(signers.sort()).toEqual([alice.key.address, bob.key.address].sort())
+  })
+
+  it('says until when the latest key that was not retired is taken', async () => {
+    tab()
+    await startSession(WALLET, CONFIG)
+    const bob = await startSession(walletOf(BOB), CONFIG)
+    sent.revoke.mockImplementation((body: { revocation: { trader: Address } }) =>
+      body.revocation.trader === BOB
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve({ status: 'success' }),
+    )
+    expect(await endSession(undefined, CONFIG)).toEqual({ retired: false, until: bob.validUntil })
+    expect(loadSession(ALICE)).toBeNull()
+    expect(loadSession(BOB)).toBeNull()
+  })
+
+  it('asks nobody where the tab holds no key', async () => {
+    tab()
+    expect(await endSession(undefined, CONFIG)).toBeNull()
+    expect(sent.revoke).not.toHaveBeenCalled()
+  })
+
+  it('goes when the page finds itself connected as nobody, and not when it connects', async () => {
+    tab()
+    const config = createConfig({
+      chains: [baseSepolia],
+      connectors: [mock({ accounts: [ALICE] })],
+      transports: { [baseSepolia.id]: http() },
+    })
+    const told: (Ended | null)[] = []
+    const stop = endSessionsWhenTheWalletLeaves(
+      config,
+      () => CONFIG,
+      (ended) => told.push(ended),
+    )
+    await startSession(WALLET, CONFIG)
+    await connect(config, { connector: config.connectors[0] })
+    expect(loadSession(ALICE)).not.toBeNull()
+    sent.revoke.mockResolvedValue({ status: 'success' })
+    await disconnect(config)
+    expect(loadSession(ALICE)).toBeNull()
+    await vi.waitFor(() => {
+      expect(told).toEqual([{ retired: true }])
+    })
+    stop()
+  })
+
+  it('goes when the wallet switches the page to another account', async () => {
+    tab()
+    const config = createConfig({
+      chains: [baseSepolia],
+      connectors: [mock({ accounts: [ALICE, BOB] })],
+      transports: { [baseSepolia.id]: http() },
+    })
+    const told: (Ended | null)[] = []
+    const stop = endSessionsWhenTheWalletLeaves(
+      config,
+      () => CONFIG,
+      (ended) => told.push(ended),
+    )
+    const connector = config.connectors[0]
+    await connect(config, { connector })
+    await startSession(WALLET, CONFIG)
+    sent.revoke.mockResolvedValue({ status: 'success' })
+    connector.emitter.emit('change', { accounts: [BOB] })
+    expect(loadSession(ALICE)).toBeNull()
+    await vi.waitFor(() => {
+      expect(told).toEqual([{ retired: true }])
+    })
+    stop()
   })
 })

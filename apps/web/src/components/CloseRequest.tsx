@@ -1,6 +1,7 @@
 import { ProblemNote } from './ProblemNote.tsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { closingWhy } from '../now.ts'
 import { simText, wallClock } from '../time.ts'
 import type { ConfigView, PositionView, SymbolView, Wire } from '../types.ts'
 import { requestClose } from '../wallet/session.ts'
@@ -49,9 +50,9 @@ export function CloseRequest(props: {
       {asked === null ? (
         <>
           <p>
-            <strong>An order cannot close this position right now.</strong> {symbol.closing.why} You
-            can ask the desk to close it. It then closes it with a fill of its own as soon as it can
-            hedge, at the price of its hedge and without a fee.
+            <strong>An order cannot close this position right now.</strong> {closingWhy(symbol)} You
+            can ask the desk to close it. It then closes it as soon as it can, at the market price
+            of that moment and without a fee.
           </p>
           <p className="top-up-act">
             <button
@@ -65,7 +66,8 @@ export function CloseRequest(props: {
               {busy ? 'Asking…' : `Ask the desk to close ${symbol.name}`}
             </button>
             <span className="top-up-note">
-              A request has no worst price: the desk closes at what its hedge trades at. No gas.
+              A request has no worst price: the desk closes at the market price of that moment. No
+              gas.
             </span>
           </p>
         </>
@@ -74,14 +76,14 @@ export function CloseRequest(props: {
           <p>
             <strong>You asked the desk to close this position</strong>, at{' '}
             <span className="num">{simText(config, asked.atMs)}</span>. It closes it as soon as it
-            can hedge, at the price of its hedge and without a fee, and not while the desk is
+            can, at the market price of that moment and without a fee, and not while the desk is
             paused. When many ask at once it answers one account after another, the one that has
             waited longest first, at most four a minute. If the position still stands at{' '}
             <span className="num">{wallClock(asked.withoutTheDeskFromMs)}</span>, you can close it
             without the desk from the next daily statement on: <code>escapeClose</code> on the
             settlement contract, at the last attested mark, or at the far end of the day&apos;s band
-            if the stock is frozen locked at its limit against you and the daily statement says it
-            closed locked there. Nothing can be added to the position while the request stands.
+            if the stock is locked at its limit against you and the daily statement says it closed
+            there. Nothing can be added to the position while the request stands.
           </p>
           <p className="top-up-act">
             <button
@@ -95,8 +97,8 @@ export function CloseRequest(props: {
               {busy ? 'Taking it back…' : 'Take the request back'}
             </button>
             <span className="top-up-note">
-              Taken back, the request has the desk close nothing more. A close that the desk has
-              begun already, locked onchain before you took the request back, still goes through.
+              Taken back, the request has the desk close nothing more. A close that the desk had
+              begun already still goes through.
             </span>
           </p>
         </>

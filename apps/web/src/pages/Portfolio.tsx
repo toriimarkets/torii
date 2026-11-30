@@ -27,7 +27,6 @@ import { askToWithdraw, depositAll, takeFaucet, takeOut } from '../wallet/sessio
 import { problemOf } from '../wallet/problems.ts'
 import { LOCAL_DESK, useWallet, type Wallet } from '../wallet/wallet.tsx'
 
-const PATHS = ['', 'Internal offset', 'Firm quote', 'Inventory buffer', 'Hedge-first'] as const
 const abs = (value: bigint): bigint => (value < 0n ? -value : value)
 
 /**
@@ -52,8 +51,8 @@ export function Portfolio(props: {
         <Section title="No wallet is connected">
           <div className="act">
             <p className="prose">
-              Connect a wallet to see its account. You sign, the relayer sends, and you never pay
-              gas. Nothing here has any value: the collateral is a test token from a faucet.
+              Connect a wallet to see its account. You sign, and you never pay gas. Nothing here has
+              any value: the collateral is a test token from a faucet.
             </p>
             <Connect wallet={wallet} local={LOCAL_DESK && config.chainId === 31_337} />
           </div>
@@ -224,9 +223,9 @@ function Cash(props: {
           : 'Ask to withdraw'
   const note =
     doing === 'faucet'
-      ? 'The faucet gives an address its grant once. Your wallet signs a permit, and the relayer deposits it.'
+      ? 'The faucet gives an address its grant once. Your wallet signs a permit, and the desk deposits it for you, with no gas to pay.'
       : doing === 'deposit'
-        ? 'Your wallet signs a permit, and the relayer deposits what the wallet holds.'
+        ? 'Your wallet signs a permit, and the desk deposits what the wallet holds, with no gas to pay.'
         : doing === 'takeOut'
           ? 'The delay is over. The vault pays what you deposited yourself, and profit as far as the hour has room for it and the desk is not paused. Nothing is signed.'
           : doing === 'wait'
@@ -246,8 +245,8 @@ function Cash(props: {
           <Fact label="Margin of open positions">{usd(BigInt(account.locked) - setAside)}</Fact>
           {setAside > 0n && (
             <Fact
-              label="Locked for an order"
-              note={`Set aside while the desk hedges your order. What its fill does not need is free again with the fill. Without a fill the desk gives all of it back at once, or, if that did not go through, once the lock's time is over at ${wallClock(Number(freeBy) * 1_000)}: from then on anybody can, with releaseLock on the settlement contract.`}
+              label="Margin held for an order"
+              note={`Held while your order fills. What its fill does not need is free again with the fill. Without a fill all of it is free again at once, or from ${wallClock(Number(freeBy) * 1_000)} at the latest, when anybody can free it onchain with releaseLock on the settlement contract.`}
             >
               {usd(setAside)}
             </Fact>
@@ -549,7 +548,6 @@ function History(props: {
               <th className="r">Size</th>
               <th className="r">Price</th>
               <th className="r">Notional or interest</th>
-              <th>How</th>
               <th>Transaction</th>
             </tr>
           </thead>
@@ -565,7 +563,7 @@ function History(props: {
                   : entry.kind === 'forced'
                     ? 'Reduced by the desk'
                     : entry.kind === 'budget'
-                      ? 'Reduced for the budget'
+                      ? "Reduced for the desk's risk limit"
                       : entry.kind === 'request'
                         ? 'Closed by the desk at your request'
                         : entry.kind === 'takeover'
@@ -591,7 +589,6 @@ function History(props: {
                   <td data-label="Notional or interest" className="r num">
                     {usd(entry.amount)}
                   </td>
-                  <td data-label="How">{entry.path === undefined ? '' : PATHS[entry.path]}</td>
                   <td data-label="Transaction">
                     <Tx chainId={config.chainId} hash={entry.txHash} />
                   </td>
@@ -620,7 +617,7 @@ function heldNote(held: {
     "the desk was paused, or the hour's allowance for profit was used up. Your own deposits were paid."
   const tool = 'escapeWithdraw on the vault, a transaction of your own that needs test ETH for gas'
   const limits =
-    "It pays inside the hour's allowance as the timelock set it, and nothing while the timelock holds profit."
+    "It pays inside the same hour's allowance for profit, and no profit while payouts of profit are on hold."
   if (held.parts.length <= 1) {
     return `A withdrawal was refused this profit: ${why} Ask again, or from ${wallClock(held.withoutTheDeskFromMs)} take it out without the desk: ${tool}. ${limits}`
   }

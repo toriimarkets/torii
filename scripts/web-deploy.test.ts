@@ -115,10 +115,11 @@ describe('pnpm web:deploy', () => {
   it('builds the page for the open API it was told of, and uploads files only', () => {
     const result = run([])
     expect(result.status, result.stderr).toBe(0)
-    // The built page may ask that API and nobody else.
+    // The built page may ask that API and nobody else: without a project of WalletConnect's, not its relay either.
     const page = readFileSync(path.join(dist, 'index.html'), 'utf8')
     expect(page).toContain('connect-src https://api.example.test wss://api.example.test;')
     expect(page).not.toContain('127.0.0.1')
+    expect(page).not.toContain('walletconnect')
     expect(existsSync(path.join(dist, '_headers'))).toBe(true)
     // No source map while the repository is private: a map would publish the sources of the page.
     const assets = readdirSync(path.join(dist, 'assets'))
@@ -154,6 +155,29 @@ describe('pnpm web:deploy', () => {
     expect(call?.middleware).toContain('export function onRequest(context)')
   }, 120_000)
 
+  it("offers WalletConnect with the project it was told of, and lets the page ask WalletConnect's relay alone", () => {
+    const project = '0123456789abcdef0123456789abcdef'
+    const dry = run(['--dry-run'], { WALLETCONNECT_PROJECT_ID: project })
+    expect(dry.status, dry.stderr).toBe(0)
+    expect(dry.stdout).toContain('WalletConnect is offered')
+    // The setting is named, and its value is not written out.
+    expect(dry.stdout).toContain('VITE_WALLETCONNECT_PROJECT_ID=<WALLETCONNECT_PROJECT_ID>')
+    expect(dry.stdout).not.toContain(project)
+
+    const result = run([], { WALLETCONNECT_PROJECT_ID: project })
+    expect(result.status, result.stderr).toBe(0)
+    const page = readFileSync(path.join(dist, 'index.html'), 'utf8')
+    expect(page).toContain(
+      'connect-src https://api.example.test wss://api.example.test wss://relay.walletconnect.org;',
+    )
+    expect(page).not.toContain('frame-src')
+    // The project ships in the page.
+    const scripts = readdirSync(path.join(dist, 'assets'))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => readFileSync(path.join(dist, 'assets', name), 'utf8'))
+    expect(scripts.some((text) => text.includes(project))).toBe(true)
+  }, 120_000)
+
   it('stops before anything is built when a setting is missing or wrong, and names it', () => {
     const before = calls().length
     const nameless = run([], { WEB_PROJECT_NAME: '' })
@@ -165,6 +189,9 @@ describe('pnpm web:deploy', () => {
     const plain = run([], { WEB_API_URL: 'http://api.example.test' })
     expect(plain.status).toBe(2)
     expect(plain.stderr).toContain('WEB_API_URL is not set to an https address')
+    const project = run([], { WALLETCONNECT_PROJECT_ID: 'not-a-project' })
+    expect(project.status).toBe(2)
+    expect(project.stderr).toContain('WALLETCONNECT_PROJECT_ID is the 32 hexadecimal digits')
     expect(calls().length).toBe(before)
   })
 })

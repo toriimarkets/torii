@@ -124,7 +124,8 @@ export function QuoteBoard(props: {
             Each line is signed by the desk,{' '}
             <span className="onchain num">{short(props.deskSigner)}</span>
             {props.verified ? ', and the signatures check.' : '. A signature does NOT check.'} A
-            quote is what was shown, not an offer: a fill is priced off the hedge.
+            quote is what was shown, not an offer: an order fills at the price of its moment, and
+            never past its worst price.
           </span>
         ) : (
           <span>Simulated prices.</span>

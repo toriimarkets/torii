@@ -75,8 +75,7 @@ export function TopUp(props: {
         {tomorrow
           ? 'The desk takes off what the margin cannot carry before that band is in force, unless margin is added first.'
           : 'The desk takes off what the margin cannot carry now, unless margin is added.'}{' '}
-        Once the desk has locked a reduction onchain it goes ahead, and margin that lands after that
-        stays on the position.
+        Once a reduction has begun it goes ahead, and margin added after that stays on the position.
       </p>
       {amount > 0n ? (
         <p className="top-up-act">

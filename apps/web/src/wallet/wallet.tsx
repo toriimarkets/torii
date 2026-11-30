@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -23,10 +24,12 @@ import {
 import { injected } from 'wagmi/connectors'
 import { API_URL } from '../api/desk.ts'
 import { useConfig } from '../api/hooks.ts'
+import { APP_NAME } from '../name.ts'
 import { walletFound } from './found.ts'
 import { Plain, problemOf } from './problems.ts'
 import { BASE_SEPOLIA, servedForLocalDesk } from './published.ts'
-import { endSession, notRetired } from './session.ts'
+import { endSession, endSessionsWhenTheWalletLeaves, notRetired, type Ended } from './session.ts'
+import { forgetThePickedApp, openThePickedApp } from './wallet-apps.ts'
 import {
   holdsNot,
   walletSignMessage,
@@ -34,6 +37,7 @@ import {
   type Holds,
   type Provider,
 } from './signer.ts'
+import { walletConnect } from './walletconnect.ts'
 
 /**
  * The wallet the visitor trades with.
@@ -62,8 +66,11 @@ export interface TypedData {
 
 export interface Wallet {
   readonly address: Address | undefined
-  /** `'browser'`: a wallet extension. `'local'`: a key made in this tab, on a local chain only. */
-  readonly kind: 'browser' | 'local' | null
+  /**
+   * `'browser'`: a wallet extension, or the browser of a wallet app. `'walletConnect'`: a wallet on another device or in
+   * another app, through WalletConnect's relay. `'local'`: a key made in this tab, on a local chain only.
+   */
+  readonly kind: 'browser' | 'walletConnect' | 'local' | null
   /** Whether a wallet is there to connect: an extension, or the browser of a wallet app. */
   readonly hasBrowserWallet: boolean
   /** Why the last try to connect did not work. Null: it did, or none was made. */
@@ -78,9 +85,20 @@ export interface Wallet {
   readonly connect: () => void
   /** Whether the visitor is being shown where to find a wallet, because their browser has none. */
   readonly choosing: boolean
+  /**
+   * A wallet on another device or in another app, through WalletConnect. `offered`: the page was built with a project's
+   * id, and not for a local desk. `uri`: the link to scan or open while a wallet is asked, else null.
+   */
+  readonly walletConnect: {
+    readonly offered: boolean
+    readonly uri: string | null
+    readonly connect: () => void
+  }
   readonly closeChoice: () => void
   readonly connectLocal: () => void
   readonly disconnect: () => void
+  /** While a disconnect waits for the wallet to be told: the page shows "Disconnecting…", and no account. */
+  readonly disconnecting: boolean
   readonly signTypedData: (data: TypedData) => Promise<Hex>
   /** Signs a personal message (EIP-191). */
   readonly signMessage: (message: string) => Promise<Hex>
@@ -114,9 +132,45 @@ const CHAINS: ReadonlyMap<number, Chain> = new Map<number, Chain>(
     : [[BASE_SEPOLIA.id, BASE_SEPOLIA]],
 )
 
+/** The project's id at WalletConnect, from the build: public, as it ships in the page. */
+const WALLETCONNECT_PROJECT_ID =
+  (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID as string | undefined) ?? ''
+/** A wallet on a phone reaches no local chain: WalletConnect is offered on Base Sepolia alone. */
+export const WALLETCONNECT_OFFERED = WALLETCONNECT_PROJECT_ID !== '' && !LOCAL_DESK
+
+/** Whoever shows the link that a wallet scans or opens: the wallet's provider below. */
+const uriShown = new Set<(uri: string | null) => void>()
+/** Whoever is told that a disconnect could not reach the wallet through WalletConnect. */
+const notReached = new Set<() => void>()
+
+/** What the page says where a disconnect could not reach the wallet through WalletConnect. */
+export const WALLET_NOT_REACHED = `The wallet was not reached. End the ${APP_NAME} session in your wallet app too.`
+
 export const wagmiConfig = createConfig({
-  chains: [baseSepolia, local],
-  connectors: [injected()],
+  chains: LOCAL_DESK ? [baseSepolia, local] : [baseSepolia],
+  connectors: [
+    injected(),
+    ...(WALLETCONNECT_OFFERED
+      ? [
+          walletConnect({
+            projectId: WALLETCONNECT_PROJECT_ID,
+            metadata: {
+              name: APP_NAME,
+              description: 'A testnet simulation on Base Sepolia. Test tokens only.',
+              url: window.location.origin,
+              icons: [`${window.location.origin}/mark.svg`],
+            },
+            onUri: (uri) => {
+              for (const show of uriShown) show(uri)
+            },
+            onWalletNotReached: () => {
+              for (const tell of notReached) tell()
+            },
+            beforeWalletAsked: openThePickedApp,
+          }),
+        ]
+      : []),
+  ],
   transports: { [baseSepolia.id]: http(), [local.id]: http() },
 })
 
@@ -153,7 +207,32 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
   const [burner, setBurner] = useState<PrivateKeyAccount | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [disconnecting, setDisconnecting] = useState(false)
   const [choosing, setChoosing] = useState(false)
+  const [uri, setUri] = useState<string | null>(null)
+  useEffect(() => {
+    uriShown.add(setUri)
+    return () => {
+      uriShown.delete(setUri)
+    }
+  }, [])
+  // What a disconnect could not finish is said in a sentence each, in the order it is known.
+  const tell = useCallback((sentence: string): void => {
+    setNotice((before) => (before === null ? sentence : `${before} ${sentence}`))
+  }, [])
+  useEffect(() => {
+    const told = (): void => {
+      tell(WALLET_NOT_REACHED)
+    }
+    notReached.add(told)
+    return () => {
+      notReached.delete(told)
+    }
+  }, [tell])
+  // A wallet that connected through the panel closes it.
+  useEffect(() => {
+    if (connection.address) setChoosing(false)
+  }, [connection.address])
 
   // What every request to a wallet is held to: the desk's configuration, against its published deployment. Until it
   // holds, the page asks the wallet nothing, not even to connect again after a reload.
@@ -161,6 +240,24 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
   const holds = useMemo<Holds>(
     () => ({ config: config.data, local: LOCAL_DESK, chains: CHAINS }),
     [config.data],
+  )
+  // What a disconnect could not retire is said, wherever the disconnect came from.
+  const sayNotRetired = useCallback(
+    (ended: Ended | null): void => {
+      if (ended?.retired === false) tell(notRetired(ended.until))
+    },
+    [tell],
+  )
+  // Whatever makes the wallet leave, the tab's session keys end with it: the wallet may end the connection itself, its
+  // owner may end a WalletConnect session in the wallet app, or switch to another account, and the button is not
+  // pressed then.
+  const deskConfig = useRef(config.data)
+  useEffect(() => {
+    deskConfig.current = config.data
+  }, [config.data])
+  useEffect(
+    () => endSessionsWhenTheWalletLeaves(wagmiConfig, () => deskConfig.current, sayNotRetired),
+    [sayNotRetired],
   )
   const refused = holdsNot(holds)
   const trusted = refused === null
@@ -229,6 +326,7 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
 
   const wallet = useMemo<Wallet>(() => {
     const [first] = connectors
+    const relayed = connectors.find((connector) => connector.type === 'walletConnect')
     const connectFirst = (): void => {
       if (!first) {
         setChoosing(true)
@@ -246,8 +344,14 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       )
     }
     return {
-      address: burner?.address ?? connection.address,
-      kind: burner ? 'local' : connection.address ? 'browser' : null,
+      address: disconnecting ? undefined : (burner?.address ?? connection.address),
+      kind: burner
+        ? 'local'
+        : connection.address
+          ? connection.connector?.type === 'walletConnect'
+            ? 'walletConnect'
+            : 'browser'
+          : null,
       hasBrowserWallet: found,
       problem,
       connect: () => {
@@ -273,6 +377,31 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       closeChoice: () => {
         setChoosing(false)
       },
+      walletConnect: {
+        offered: relayed !== undefined,
+        uri,
+        connect: () => {
+          setProblem(null)
+          if (refused !== null) {
+            setProblem(refused)
+            return
+          }
+          if (!relayed) return
+          connect(
+            { connector: relayed },
+            {
+              onError: (error) => {
+                setProblem(
+                  problemOf(
+                    error,
+                    'The wallet did not connect through WalletConnect. Try again, and approve it in the wallet.',
+                  ),
+                )
+              },
+            },
+          )
+        },
+      },
       connectLocal: () => {
         setNotice(null)
         setBurner(localWallet())
@@ -280,21 +409,26 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
       disconnect: () => {
         setProblem(null)
         setNotice(null)
-        // The tab's session key goes at once, and the key itself signs its retirement onchain: the wallet is not
+        // The wallet app picked in this tab is forgotten: a later connection picks again.
+        forgetThePickedApp()
+        // Every session key of the tab goes at once, and each signs its own retirement onchain: the wallet is not
         // asked. Where that cannot be sent, the page says so, and until when the chain would still take the key.
-        const address = burner?.address ?? connection.address
-        if (address) {
-          void endSession(address, config.data).then((ended) => {
-            if (ended?.retired === false) setNotice(notRetired(ended.until))
-          })
-        }
+        void endSession(burner?.address ?? connection.address, config.data).then(sayNotRetired)
         if (burner) {
           forgetLocalWallet()
           setBurner(null)
           return
         }
-        disconnect()
+        // A WalletConnect wallet is told through the relay, which can take a while where it is not reached: until the
+        // disconnect is done the page shows "Disconnecting…", and connected as nobody.
+        setDisconnecting(true)
+        disconnect(undefined, {
+          onSettled: () => {
+            setDisconnecting(false)
+          },
+        })
       },
+      disconnecting,
       notice,
       closeNotice: () => {
         setNotice(null)
@@ -317,7 +451,10 @@ function WalletInner({ children }: { readonly children: ReactNode }) {
     notice,
     choosing,
     refused,
+    uri,
     config.data,
+    sayNotRetired,
+    disconnecting,
   ])
 
   return <WalletContext.Provider value={wallet}>{children}</WalletContext.Provider>
@@ -333,6 +470,6 @@ export function WalletProvider({ children }: { readonly children: ReactNode }) {
 
 export function useWallet(): Wallet {
   const wallet = useContext(WalletContext)
-  if (!wallet) throw new Error('the wallet is used outside its provider')
+  if (!wallet) throw new Error('useWallet is called outside WalletProvider')
   return wallet
 }

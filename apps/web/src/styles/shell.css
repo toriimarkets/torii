@@ -68,23 +68,12 @@
   height: 21px;
 }
 
-/* The pages in their groups: a client's own, the desk's view of itself under a small label, and About. */
+/* The trading pages, and the link that shows Start here again. */
 .pages-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: var(--s3) var(--s6);
-}
-.pages-group {
-  display: grid;
-  gap: 2px;
-}
-.pages-group + .pages-group {
-  padding-left: var(--s5);
-  border-left: 1px solid var(--rule);
-}
-.pages-label {
-  font-size: var(--text-xs);
 }
 .start-here-link {
   padding-bottom: 2px;
@@ -175,6 +164,45 @@
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+/* WalletConnect in the panel: the code to scan, ink on paper with its quiet margin, as wide as the panel allows up to
+   what a phone's camera takes in at arm's length; on a phone, the link that opens a wallet app. */
+.wallet-relay > * + * {
+  margin-top: var(--s3);
+}
+.wallet-choice a.button.quiet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule-strong);
+  color: var(--ink);
+  font-size: var(--text-m);
+  text-decoration: none;
+}
+.wallet-choice a.button.quiet:hover {
+  background: var(--paper-well);
+}
+/* The wallet apps a phone is offered, by name and with no logo, one above the other, "Other wallet" last. */
+.wallet-apps ul {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wallet-relay .qr-code {
+  display: block;
+  width: min(16rem, 100%);
+  height: auto;
+  margin-inline: auto;
+}
+.qr-code .qr-paper {
+  fill: var(--paper);
+}
+.qr-code .qr-ink {
+  fill: var(--ink);
+}
 
 button.quiet {
   padding: var(--s2) var(--s3);
@@ -202,6 +230,26 @@ button.link {
 
 main {
   flex: 1;
+}
+
+/* The pages that explain how the desk works, linked to one another at the head of each, under their one name. */
+.how-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s5);
+  padding: var(--s3) var(--s5);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* At the foot of every page, one link: how the desk works. */
+.foot {
+  padding: var(--s4) var(--s5) var(--s5);
+  border-top: 1px solid var(--rule);
+  font-size: var(--text-s);
+}
+.foot a {
+  color: var(--ink-soft);
 }
 /* The page is given the focus by the link that skips to it. It shows no ring of its own. */
 main:focus {
@@ -248,9 +296,6 @@ main:focus {
   }
   .pages-nav {
     gap: var(--s2) var(--s4);
-  }
-  .pages-group + .pages-group {
-    padding-left: var(--s3);
   }
   /* The clock has the row under the mark to itself: beside the wallet's button its label broke after "day". */
   .clock {

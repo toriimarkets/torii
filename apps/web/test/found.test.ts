@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { metaMaskLink, onPhone, walletFound } from '../src/wallet/found.ts'
 
-const connector = (provider: () => Promise<unknown>) => ({ getProvider: provider })
+const connector = (provider: () => Promise<unknown>, type = 'injected') => ({
+  type,
+  getProvider: provider,
+})
 
 describe('whether a browser wallet is there', () => {
   it('is no where the connector has no provider behind it', async () => {
@@ -26,6 +29,16 @@ describe('whether a browser wallet is there', () => {
         connector(() => Promise.resolve(provider)),
       ]),
     ).toBe(true)
+  })
+
+  it("asks no connector but the browser's own: WalletConnect's is loaded when a visitor picks it", async () => {
+    let asked = 0
+    const relay = connector(() => {
+      asked += 1
+      return Promise.resolve({ request: () => Promise.resolve(null) })
+    }, 'walletConnect')
+    expect(await walletFound([connector(() => Promise.resolve(undefined)), relay])).toBe(false)
+    expect(asked).toBe(0)
   })
 })
 

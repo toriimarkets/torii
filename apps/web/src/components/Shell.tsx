@@ -1,10 +1,10 @@
 import { NOT_IN_THE_UNITED_STATES } from '@desk/sdk/client'
 import type { SymbolsView, Wire } from '../types.ts'
 import type { ReactNode } from 'react'
-import { short } from '../format.ts'
 import { STOCKS_OPEN_AT } from '../opens.ts'
-import { splitProblem } from '../wallet/problems.ts'
+import { HOW_IT_WORKS, NAMES, TRADING, type PageId } from '../pages.ts'
 import { useWallet } from '../wallet/wallet.tsx'
+import { WalletArea } from './WalletArea.tsx'
 import { WalletChoice } from './WalletChoice.tsx'
 
 const PHASES: Record<string, string> = {
@@ -16,32 +16,10 @@ const PHASES: Record<string, string> = {
   lateNight: 'Late night to pre-open',
 }
 
-export const PAGES = [
-  ['trade', 'Trade'],
-  ['portfolio', 'Portfolio'],
-  ['markets', 'Markets'],
-  ['risk', 'Risk'],
-  ['books', 'Books'],
-  ['drills', 'Drills'],
-  ['stats', 'Stats'],
-  ['about', 'About'],
-] as const
-export type PageId = (typeof PAGES)[number][0]
-
 /**
- * The pages in the groups the masthead shows: a client's own, the desk's view of itself, which anybody may read, and
- * the page about the site.
- */
-const GROUPS: readonly { readonly label: string | null; readonly pages: readonly PageId[] }[] = [
-  { label: null, pages: ['trade', 'portfolio', 'markets'] },
-  { label: 'Desk view, shown in public', pages: ['risk', 'books', 'drills', 'stats'] },
-  { label: null, pages: ['about'] },
-]
-const NAMES: Readonly<Record<PageId, string>> = Object.fromEntries(PAGES) as Record<PageId, string>
-
-/**
- * What every page has: the notice that this is a simulation, the name, the pages, the clock
- * of the simulated day, and the wallet. A visitor whose requests come from the United States
+ * What every page has: the notice that this is a simulation, the name, the trading pages, the
+ * clock of the simulated day, the wallet, and at the foot of the page one link, to the pages
+ * that explain how the desk works, which link to one another. A visitor whose requests come from the United States
  * is told under the notice that nothing opens from there, and what can still be done. While
  * stocks are shut for the night, a line under it says when they open, and offers the
  * currency pair, which trades.
@@ -60,6 +38,8 @@ export function Shell(props: {
   readonly onTradeFx: () => void
   /** Opens the four steps of a first trade. */
   readonly onStartHere: () => void
+  /** Whether the masthead offers Start here: until the wallet has a first fill. The pages on how the desk works always do. */
+  readonly startHereInMasthead: boolean
   readonly children: ReactNode
 }) {
   const wallet = useWallet()
@@ -124,29 +104,12 @@ export function Shell(props: {
           <span>{props.appName}</span>
         </a>
         <nav aria-label="Pages" className="pages-nav">
-          {GROUPS.map((group) => (
-            <div key={group.pages.join()} className="pages-group">
-              {group.label && <span className="label pages-label">{group.label}</span>}
-              <ul className="pages">
-                {group.pages.map((id) => (
-                  <li key={id}>
-                    <a
-                      href={`#${id}`}
-                      aria-current={props.page === id ? 'page' : undefined}
-                      onClick={() => {
-                        props.onPage(id)
-                      }}
-                    >
-                      {NAMES[id]}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          <button type="button" className="link start-here-link" onClick={props.onStartHere}>
-            Start here
-          </button>
+          <PageLinks pages={TRADING} page={props.page} onPage={props.onPage} />
+          {props.startHereInMasthead && (
+            <button type="button" className="link start-here-link" onClick={props.onStartHere}>
+              Start here
+            </button>
+          )}
         </nav>
         <div className="clock" aria-live="off">
           {props.clock ? (
@@ -161,38 +124,56 @@ export function Shell(props: {
             <span className="label">The desk does not answer</span>
           )}
         </div>
-        <div className="wallet">
-          {wallet.address ? (
-            <button type="button" className="quiet" onClick={wallet.disconnect}>
-              <span className="onchain num">{short(wallet.address)}</span>
-              <span className="visually-hidden">. Disconnect</span>
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="quiet"
-                onClick={wallet.connect}
-                disabled={wallet.connecting}
-              >
-                Connect a wallet
-              </button>
-              {wallet.problem && (
-                <span className="label" role="status" title={splitProblem(wallet.problem).sentence}>
-                  Not connected
-                </span>
-              )}
-              {props.localChain && (
-                <button type="button" className="quiet" onClick={wallet.connectLocal}>
-                  Use a test wallet
-                </button>
-              )}
-            </>
-          )}
-        </div>
+        <WalletArea wallet={wallet} localChain={props.localChain} />
       </header>
-      <main tabIndex={-1}>{props.children}</main>
+      <main tabIndex={-1}>
+        {HOW_IT_WORKS.includes(props.page) && (
+          <nav aria-label={`How ${props.appName} works`} className="how-nav">
+            <span className="label">How {props.appName} works</span>
+            <PageLinks pages={HOW_IT_WORKS} page={props.page} onPage={props.onPage} />
+            <button type="button" className="link start-here-link" onClick={props.onStartHere}>
+              Start here
+            </button>
+          </nav>
+        )}
+        {props.children}
+      </main>
+      <footer className="foot">
+        <a
+          href="#about"
+          onClick={() => {
+            props.onPage('about')
+          }}
+        >
+          How {props.appName} works
+        </a>
+      </footer>
       <WalletChoice />
     </div>
+  )
+}
+
+/** The links of a list of pages, with the page on show marked. */
+function PageLinks(props: {
+  readonly pages: readonly PageId[]
+  readonly page: PageId
+  readonly onPage: (page: PageId) => void
+}) {
+  return (
+    <ul className="pages">
+      {props.pages.map((id) => (
+        <li key={id}>
+          <a
+            href={`#${id}`}
+            aria-current={props.page === id ? 'page' : undefined}
+            onClick={() => {
+              props.onPage(id)
+            }}
+          >
+            {NAMES[id]}
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }

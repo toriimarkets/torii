@@ -18,8 +18,8 @@ function when(phase: string | undefined): string {
 
 /**
  * Why a size has no price, and what has one, in one line: the largest size the desk quotes on that side right now, and
- * what holds it. Where the providers' books hold it: "Up to 500 shares at night. The desk only quotes what it can
- * hedge." On both sides, the smaller of the two.
+ * when, in the words a client reads: "Up to 500 shares at night." What holds the size, the providers' books or the
+ * desk's own sizes, is not said. On both sides, the smaller of the two.
  */
 export function noPriceLine(
   symbol: Wire<SymbolView>,
@@ -39,12 +39,11 @@ export function noPriceLine(
             : sell
   if (largest === null) {
     const what = side === 'buy' ? 'to buy' : side === 'sell' ? 'to sell' : 'on one side at least'
-    return `No price ${what} right now: the desk only quotes what it can hedge.`
+    return `No price ${what} right now.`
   }
   const upTo = `Up to ${whole(largest.size)} ${unitOf(symbol.kind, BigInt(largest.size) !== 1n)}`
-  if (largest.by === 'hedge')
-    return `${upTo} ${when(phase)}. The desk only quotes what it can hedge.`
+  if (largest.by === 'hedge') return `${upTo} ${when(phase)}.`
   return symbol.stress >= 1
-    ? `${upTo} while the desk is on alert: it quotes its smaller sizes only.`
+    ? `${upTo} for now: the desk quotes its smaller sizes only.`
     : `${upTo}: the largest size the desk quotes.`
 }

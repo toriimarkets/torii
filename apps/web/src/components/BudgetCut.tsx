@@ -70,7 +70,7 @@ export function BudgetCut(props: {
     <div className="top-up" role="status">
       <p>
         <strong>
-          The {isLong ? 'long' : 'short'} side of {props.name} stands over its budget.
+          The {isLong ? 'long' : 'short'} side of {props.name} is over the desk&apos;s risk limit.
         </strong>{' '}
         Every position on it gives up the same share.{' '}
         {waits ? (
@@ -80,11 +80,11 @@ export function BudgetCut(props: {
         ) : (
           <>The desk is taking {what} off this one now</>
         )}
-        , at the price of its hedge and without a fee
+        , at the market price of that moment and without a fee
         {asked === null
           ? `, unless you ${isLong ? 'sell them' : 'buy them back'} first.`
           : `, unless margin is added or you ${isLong ? 'sell them' : 'buy them back'} first.`}{' '}
-        Once the desk has locked the reduction onchain it goes ahead
+        Once the reduction has begun it goes ahead
         {asked === null ? '.' : ', and margin that lands after that stays on the position.'}
       </p>
       {asked !== null &&
@@ -96,7 +96,7 @@ export function BudgetCut(props: {
             <span className="top-up-note">
               {amount < asked
                 ? `It takes ${usd(asked)} to keep the position whole, and ${usd(props.available)} is free. Adding it means less is taken off.`
-                : 'From your free collateral. Margin lowers what the position counts against the budget, one for one. No gas.'}
+                : 'From your free collateral. Margin lowers what the position counts against that limit, one for one. No gas.'}
             </span>
           </p>
         ) : (
