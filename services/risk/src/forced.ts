@@ -490,10 +490,12 @@ export class Liquidator {
       }
     }
 
-    // What was taken over is closed as soon as the stock can be traded again.
+    // What was taken over is closed as soon as the stock can be traded again: not while it is locked, nor before a
+    // kernel that started again has seen how it stands, which a kernel that ran on would have.
     const today = clockAt(scheduler.now(), clock).day
     for (const stock of STOCKS) {
-      if (this.#day.rolledDay !== today || this.#day.watchOf(stock.id).stressLevel >= 3) continue
+      const watch = this.#day.watchOf(stock.id)
+      if (this.#day.rolledDay !== today || watch.stressLevel >= 3 || !watch.known) continue
       for (const isLong of [true, false]) {
         const book = await positions.takeoverBook(reader, BigInt(stock.id), isLong)
         if (book.size === 0n) continue

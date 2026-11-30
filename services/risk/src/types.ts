@@ -124,6 +124,11 @@ export interface RiskApi {
   readonly cosignForced: (request: ForcedRequest) => Promise<CosignResult>
   /** Signs a day's overnight interest, if each amount is what the kernel computes from its own prices. */
   readonly cosignInterest: (request: InterestRequest) => Promise<CosignResult>
+  /**
+   * The positions that stand, or may, by `account:symbol`: the kernel signs every fill, and knows them whatever the
+   * chain's events say. The engine's charge of the night asks for them when it may have missed a fill's event.
+   */
+  readonly standing: () => Promise<readonly string[]>
   /** How strained a symbol is, from 0 to 3. From 1 on the engine widens spreads and closes its instant paths. */
   readonly stressOf: (symbolId: number) => StressLevel
 }

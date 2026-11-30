@@ -405,3 +405,190 @@ describe('the roll at the turn of a day', () => {
     expect(log.lines.map((line) => line.event)).not.toContain('day rolled one symbol at a time')
   })
 })
+
+/**
+ * How a stock stood at the session's last look outlives a kernel that starts again.
+ *
+ * From a finding of the independent review. The keeper looks at the stocks against their limits only in the two
+ * sessions, and over lunch and through the night a kernel that runs on holds what the session's last look found: a
+ * stock near its limit takes no new position, and what was taken over in a stock locked at the close waits for the
+ * next session. The keeper did not write that down, and a kernel that started again outside a session took every stock
+ * for one away from its limit: it signed an opening that the kernel before it refused, and bought a takeover book back
+ * in the night. Now the keeper writes it down, once more when a session ends, and a kernel that starts again holds a
+ * look that a kernel which ran on would hold: one of the last two of the session that ended. A look from earlier in
+ * the session, of a kernel that stopped before the session ended, may be of a price the stock has left: such a stock,
+ * and one of which nothing was written down, is not known, and is held to the strictest until a look of the session.
+ */
+describe("how a stock stood at the session's last look, when the kernel starts again", () => {
+  /** Nine tenths of the room between the base and the upper limit: level 2, where nothing new opens. */
+  const NEAR = BAND.base + ((BAND.high - BAND.base) * 9n) / 10n
+
+  it('is held over lunch as the kernel before it held it, for a stock near its limit', async () => {
+    // The keeper runs until the morning ends, at 0.2667 of the day, and a little after.
+    const morning = world(0.26)
+    morning.state.markPx = NEAR
+    const one = morning.keeper()
+    one.start()
+    await morning.scheduler.advanceBy(Math.ceil(0.01 * DAY_MS))
+    one.stop()
+    expect(clockAt(morning.scheduler.now(), CLOCK).phase).toBe('lunch')
+    expect(one.watchOf(TOYOTA.id)).toMatchObject({ stressLevel: 2, side: 'up', known: true })
+    // Killed, and started over lunch of the same day, on the same store.
+    const lunch = world(0.3, morning.store)
+    expect(clockAt(lunch.scheduler.now(), CLOCK)).toMatchObject({ day: 1, phase: 'lunch' })
+    expect(lunch.keeper().watchOf(TOYOTA.id)).toMatchObject({
+      stressLevel: 2,
+      side: 'up',
+      known: true,
+    })
+  })
+
+  it('is held through the night for a stock locked at the close, so that what was taken over in it waits', async () => {
+    // The keeper runs until the afternoon ends, at 0.6 of the day, and a little after.
+    const afternoon = world(0.58)
+    afternoon.state.markPx = BAND.high
+    afternoon.state.asks = 0
+    const one = afternoon.keeper()
+    one.start()
+    await afternoon.scheduler.advanceBy(Math.ceil(0.025 * DAY_MS))
+    one.stop()
+    expect(clockAt(afternoon.scheduler.now(), CLOCK).phase).not.toBe('afternoon')
+    expect(one.watchOf(TOYOTA.id).stressLevel).toBe(3)
+    const night = world(0.75, afternoon.store)
+    expect(clockAt(night.scheduler.now(), CLOCK)).toMatchObject({ day: 1, phase: 'night' })
+    expect(night.keeper().watchOf(TOYOTA.id)).toMatchObject({ stressLevel: 3, known: true })
+  })
+
+  it('is not known over lunch where the kernel before it stopped before the morning ended', async () => {
+    // Killed at 0.17 of the day, with the stock at three quarters of its limit: it may walk on to its limit before lunch,
+    // and nobody looks.
+    const morning = world(0.17)
+    morning.state.markPx = BAND.base + ((BAND.high - BAND.base) * 3n) / 4n
+    const one = morning.keeper()
+    one.start()
+    await morning.scheduler.advanceBy(7_000)
+    one.stop()
+    expect(one.watchOf(TOYOTA.id)).toMatchObject({ stressLevel: 0, known: true })
+    const lunch = world(0.275, morning.store)
+    expect(clockAt(lunch.scheduler.now(), CLOCK)).toMatchObject({ day: 1, phase: 'lunch' })
+    expect(lunch.keeper().watchOf(TOYOTA.id).known).toBe(false)
+  })
+
+  it('is written once more when the session ends, with the time of its last look', async () => {
+    const inner = memoryStore()
+    let writes = 0
+    const store: Store = {
+      ...inner,
+      slot: <T>(name: string) => {
+        const slot = inner.slot<T>(name)
+        if (name !== 'day') return slot
+        return {
+          read: () => slot.read(),
+          write: (value: T) => {
+            writes += 1
+            slot.write(value)
+          },
+        }
+      },
+    }
+    // Twelve seconds before the morning ends, with the stock away from its limit and still: after the first look,
+    // nothing the keeper decides by changes.
+    const morning = world(0.26, store)
+    const one = morning.keeper()
+    one.start()
+    await morning.scheduler.advanceBy(10_000)
+    expect(clockAt(morning.scheduler.now(), CLOCK).phase).toBe('morning')
+    const inTheSession = writes
+    await morning.scheduler.advanceBy(8_000)
+    one.stop()
+    expect(clockAt(morning.scheduler.now(), CLOCK).phase).toBe('lunch')
+    expect(writes).toBeGreaterThan(inTheSession)
+    // Without that, the time written down would be of the first look, twelve seconds before the end, and not held.
+    expect(world(0.3, store).keeper().watchOf(TOYOTA.id)).toMatchObject({
+      stressLevel: 0,
+      known: true,
+    })
+  })
+
+  it('is not known from a store of an earlier day, from one with no standing in it, or from nothing', async () => {
+    const morning = world(0.2)
+    morning.state.markPx = NEAR
+    const one = morning.keeper()
+    one.start()
+    await morning.scheduler.advanceBy(7_000)
+    one.stop()
+    // The next day's lunch: what the morning of the day before found says nothing of today.
+    const nextLunch = world(1.3, morning.store)
+    expect(clockAt(nextLunch.scheduler.now(), CLOCK)).toMatchObject({ day: 2, phase: 'lunch' })
+    expect(nextLunch.keeper().watchOf(TOYOTA.id).known).toBe(false)
+    // A store that a keeper of before wrote: the same day, and no standing of any stock in it.
+    const written = structuredClone(
+      morning.store.slot<{ stocks: Record<string, Record<string, unknown>> }>('day').read(),
+    )
+    if (!written) throw new Error('the morning wrote nothing down')
+    for (const stock of Object.values(written.stocks)) {
+      delete stock.watch
+      delete stock.lockedLooks
+      delete stock.lookedAtMs
+    }
+    const before = memoryStore()
+    before.slot('day').write(written)
+    expect(world(0.3, before).keeper().watchOf(TOYOTA.id).known).toBe(false)
+    // And nothing written down at all.
+    expect(world(0.3).keeper().watchOf(TOYOTA.id).known).toBe(false)
+  })
+
+  it('is written when its level changes, and not at every look of a price that moves', async () => {
+    const inner = memoryStore()
+    let writes = 0
+    const store: Store = {
+      ...inner,
+      slot: <T>(name: string) => {
+        const slot = inner.slot<T>(name)
+        if (name !== 'day') return slot
+        return {
+          read: () => slot.read(),
+          write: (value: T) => {
+            writes += 1
+            slot.write(value)
+          },
+        }
+      },
+    }
+    const morning = world(0.1, store)
+    const one = morning.keeper()
+    one.start()
+    await morning.scheduler.advanceBy(7_000)
+    const first = writes
+    // The price moves at every look and stays away from the limit: written once at the most in twenty seconds.
+    for (let look = 1; look <= 4; look += 1) {
+      morning.state.markPx = BAND.base + BigInt(look) * 100_000n
+      await morning.scheduler.advanceBy(5_000)
+    }
+    expect(writes - first).toBeLessThanOrEqual(1)
+    // At the next look the stock is near its limit. That is written at once: a kernel that starts at that instant
+    // holds it, with the share of the limit it has used.
+    morning.state.markPx = NEAR
+    await morning.scheduler.advanceBy(5_000)
+    one.stop()
+    const seen = one.watchOf(TOYOTA.id)
+    expect(seen.stressLevel).toBe(2)
+    const again = world(0.1 + 32_000 / DAY_MS, store).keeper()
+    expect(again.watchOf(TOYOTA.id)).toEqual(seen)
+    expect(typeof again.watchOf(TOYOTA.id).usedBps).toBe('bigint')
+  })
+
+  it('is known again at the first look of the session', async () => {
+    const lunch = world(0.3)
+    const one = lunch.keeper()
+    one.start()
+    await lunch.scheduler.advanceBy(10_000)
+    // Over lunch the keeper has nothing to look at, and the stock stays not known.
+    expect(one.warm).toBe(true)
+    expect(one.watchOf(TOYOTA.id).known).toBe(false)
+    // The afternoon session begins at a third of the day: its first look knows the stock.
+    await lunch.scheduler.advanceBy(Math.ceil((1 / 3 - 0.3) * DAY_MS) + 10_000)
+    one.stop()
+    expect(one.watchOf(TOYOTA.id)).toMatchObject({ stressLevel: 0, known: true })
+  })
+})

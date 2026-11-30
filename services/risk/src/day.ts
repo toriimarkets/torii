@@ -29,6 +29,12 @@ export interface LimitWatch {
   readonly side: Direction | null
   /** Level 2 or more: no new positions. Level 3: locked at the limit. */
   readonly stressLevel: 0 | 2 | 3
+  /**
+   * False for a stock that a kernel which started again has not looked at, where no look that a kernel which ran on
+   * would hold now was written down: it may stand at its limit. Nothing opens in it and nothing taken over in it is
+   * closed until a look of the session replaces it. A kernel that ran on holds the session's last look instead.
+   */
+  readonly known: boolean
 }
 
 interface StockDay {
@@ -69,7 +75,11 @@ type KeptStock = Pick<
   | 'earlyCheckDone'
   | 'earlyCheckSide'
   | 'earlyCheckAtBps'
->
+> &
+  // Written since a kernel that started again outside a session could hold nothing of how its stocks stood: a keeper
+  // of before leaves them out, and a stock it kept is not known until a look of the session. Written again when a
+  // session ends, with the time of its last look.
+  Partial<Pick<StockDay, 'watch' | 'lockedLooks' | 'lookedAtMs'>>
 
 /** The announcements of tomorrow's band in a day: three before the close, and one after it. */
 type Round = 'first' | 'second' | 'late' | 'final'
@@ -90,7 +100,9 @@ interface KeptDay {
   readonly stocks: Readonly<Record<string, KeptStock>>
 }
 
-const QUIET: LimitWatch = { usedBps: 0n, side: null, stressLevel: 0 }
+const QUIET: LimitWatch = { usedBps: 0n, side: null, stressLevel: 0, known: true }
+/** A stock of which a kernel that started again holds no look that a kernel which ran on would hold. */
+const UNKNOWN: LimitWatch = { usedBps: 0n, side: null, stressLevel: 0, known: false }
 const STOCKS = INSTRUMENTS.filter((instrument) => instrument.kind === 'stock')
 const RATES = INSTRUMENTS.filter((instrument) => instrument.kind !== 'stock')
 const ALL = INSTRUMENTS.map((instrument) => instrument.id)
@@ -98,6 +110,8 @@ const ALL = INSTRUMENTS.map((instrument) => instrument.id)
 const LOOK_EVERY_MS = 5_000
 /** A stock frozen with a lock that this many looks in a row find away from that limit has a lock that ended. */
 const LOCK_ENDED_LOOKS = 2
+/** A stock that this many looks in a row find at its limit with nobody on the other side is locked there. */
+const LOCKED_LOOKS = 2
 /**
  * The pre-close window opens with the first announcement of tomorrow's band. A second goes out this
  * long before the close, in seconds of a default day: from the price of that moment, so that a client
@@ -210,7 +224,10 @@ export class DayKeeper {
     this.#o = options
     this.#counter = counter
     this.#slot = store.slot<KeptDay>('day')
-    for (const stock of STOCKS) this.#stocks.set(stock.id, this.#freshDay(NO_EXPANSION, -1))
+    // A kernel that starts on nothing written down has looked at no stock: none is known until a look of the session.
+    for (const stock of STOCKS) {
+      this.#stocks.set(stock.id, { ...this.#freshDay(NO_EXPANSION, -1), watch: UNKNOWN })
+    }
     const kept = this.#slot.read()
     if (!kept) return
     this.#announcedDay = kept.announcedDay
@@ -222,10 +239,45 @@ export class DayKeeper {
       this.#named.set(Number(symbolId), close)
     }
     this.#lookedAtMs = kept.lookedAtMs
+    const now = options.scheduler.now()
     for (const stock of STOCKS) {
       const state = kept.stocks[String(stock.id)]
-      if (state) this.#stocks.set(stock.id, { ...this.#freshDay(NO_EXPANSION, -1), ...state })
+      if (!state) continue
+      // How the stock stood at its last look, as the kernel before this one held it, where a kernel that ran on would
+      // hold that look now: over lunch and through the night, what the last look of the session found. A look of
+      // earlier in a session, of a kernel that stopped before the session ended, or of another day, is not known.
+      const held =
+        state.watch !== undefined &&
+        state.lookedAtMs !== undefined &&
+        this.#heldAt(state.lookedAtMs, now)
+      this.#stocks.set(stock.id, {
+        ...this.#freshDay(NO_EXPANSION, -1),
+        ...state,
+        watch: held && state.watch ? { ...state.watch, known: true } : UNKNOWN,
+        lockedLooks: held ? (state.lockedLooks ?? 0) : 0,
+        lookedAtMs: held ? (state.lookedAtMs ?? 0) : 0,
+      })
     }
+  }
+
+  /**
+   * Whether a kernel that ran on would hold at `nowMs` a look of a stock made at `lookedAtMs`: in a session, one of its
+   * last two looks; outside one, one of the last two looks of the session that ended last today. A look from earlier
+   * in a session may be of a price the stock has left since.
+   */
+  #heldAt(lookedAtMs: number, nowMs: number): boolean {
+    if (lookedAtMs <= 0) return false
+    const { clock } = this.#o
+    const state = clockAt(nowMs, clock)
+    if (state.phase === 'morning' || state.phase === 'afternoon') {
+      return nowMs - lookedAtMs <= 2 * LOOK_EVERY_MS
+    }
+    let ended = Number.NEGATIVE_INFINITY
+    for (const window of daySchedule(state.day, clock).phases) {
+      if (window.phase !== 'morning' && window.phase !== 'afternoon') continue
+      if (window.endMs <= nowMs && window.endMs > ended) ended = window.endMs
+    }
+    return ended > Number.NEGATIVE_INFINITY && lookedAtMs >= ended - 2 * LOOK_EVERY_MS
   }
 
   start(): void {
@@ -340,11 +392,17 @@ export class DayKeeper {
     })
   }
 
-  /** Writes down what a kernel that starts again must know, if it has changed. */
+  /**
+   * Writes down what a kernel that starts again must know, if it has changed. How a stock stands against its limit is
+   * written whenever its level, its side or its count of locked looks up to a lock changes. How far it has gone
+   * toward the limit and when it was looked at are written with that, and otherwise with the time of the last look,
+   * and once more when a session ends: what a kernel that starts again then holds is the session's last look.
+   */
   #keep(): void {
     const stocks: Record<string, KeptStock> = {}
+    const decisive: Record<string, unknown> = {}
     for (const [id, state] of this.#stocks) {
-      stocks[String(id)] = {
+      const day = {
         day: state.day,
         expansion: state.expansion,
         expandedOn: state.expandedOn,
@@ -354,6 +412,19 @@ export class DayKeeper {
         earlyCheckDone: state.earlyCheckDone,
         earlyCheckSide: state.earlyCheckSide,
         earlyCheckAtBps: state.earlyCheckAtBps,
+      }
+      stocks[String(id)] = {
+        ...day,
+        watch: state.watch,
+        lockedLooks: state.lockedLooks,
+        lookedAtMs: state.lookedAtMs,
+      }
+      decisive[String(id)] = {
+        ...day,
+        stressLevel: state.watch.stressLevel,
+        side: state.watch.side,
+        known: state.watch.known,
+        lockedLooks: Math.min(state.lockedLooks, LOCKED_LOOKS),
       }
     }
     const named: Record<string, Px> = {}
@@ -365,11 +436,12 @@ export class DayKeeper {
       finalAnnouncedDay: this.#finalAnnouncedDay,
       cureUntilMs: this.#cureUntilMs,
       named,
-      stocks,
     }
-    const text = encodeRecord(kept)
+    const phase = clockAt(this.#o.scheduler.now(), this.#o.clock).phase
+    const trading = phase === 'morning' || phase === 'afternoon'
+    const text = encodeRecord({ ...kept, trading, stocks: decisive })
     if (text === this.#keptText && this.#lookedAtMs - this.#keptLookMs < KEEP_LOOK_EVERY_MS) return
-    this.#slot.write({ ...kept, lookedAtMs: this.#lookedAtMs })
+    this.#slot.write({ ...kept, stocks, lookedAtMs: this.#lookedAtMs })
     this.#keptText = text
     this.#keptLookMs = this.#lookedAtMs
   }
@@ -944,11 +1016,12 @@ export class DayKeeper {
         side === 'up' ? book.asks.length === 0 : book.bids.length === 0,
       )
       state.lockedLooks = atLimit && oneSided ? state.lockedLooks + 1 : 0
-      const locked = state.lockedLooks >= 2
+      const locked = state.lockedLooks >= LOCKED_LOOKS
       state.watch = {
         usedBps,
         side,
         stressLevel: locked ? 3 : usedBps >= RISK.stressLevel2Bps ? 2 : 0,
+        known: true,
       }
       if (locked && side !== null && state.frozenFor !== side) {
         const outcome = await sender.sendAndWait(

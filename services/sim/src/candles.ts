@@ -54,6 +54,13 @@ export interface Candles {
   readonly asOfMs: number
 }
 
+/**
+ * The intervals whose first answer walks the most days of the path: twelve and a half of them for `1h`, fifty for `4h`,
+ * sixty for `8h` and `1d`. A simulator that answers others works them out for every symbol ahead of any request once it
+ * has started (`CandleBook.warm`), so that no chart waits for them after a restart.
+ */
+export const WARMED_INTERVALS: readonly CandleInterval[] = ['1h', '4h', '8h', '1d']
+
 /** Whether a word names an interval a chart is drawn in. */
 export function isCandleInterval(word: unknown): word is CandleInterval {
   return typeof word === 'string' && Object.hasOwn(CANDLE_INTERVALS, word)
@@ -183,6 +190,32 @@ export class CandleBook {
     })()
     this.#working.set(key, work)
     return work
+  }
+
+  /**
+   * Works out ahead of any request every ended candle that an answer would lack, for each symbol and interval: one after
+   * another, each as `fill` does it, a day of the path at a time with `pause` after each slice. A request meanwhile
+   * takes its turns with it slice by slice, so that it waits behind one slice of this at the most, and a request of the
+   * symbol and interval being worked out waits for the same working-out.
+   * @param stopped Asked before each symbol and interval: once it says so, nothing more is begun.
+   * @returns How many symbols and intervals were worked out.
+   */
+  async warm(
+    symbolIds: readonly number[],
+    intervals: readonly CandleInterval[],
+    nowOf: () => number,
+    pause: () => Promise<void>,
+    stopped: () => boolean = () => false,
+  ): Promise<number> {
+    let done = 0
+    for (const interval of intervals) {
+      for (const symbolId of symbolIds) {
+        if (stopped()) return done
+        await this.fill(symbolId, interval, nowOf, pause)
+        done += 1
+      }
+    }
+    return done
   }
 
   /** Runs `slice` once every slice asked for before it has run, and `pause` after it, before the next may run. */

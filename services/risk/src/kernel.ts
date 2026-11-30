@@ -165,6 +165,11 @@ export interface KernelView {
     readonly limitUsedBps: bigint
     readonly limitSide: 'up' | 'down' | null
     /**
+     * False for a stock that a kernel which started again outside a session has not seen, where nothing of the day's
+     * last look was written down. Nothing opens in it until a look of the session.
+     */
+    readonly limitKnown: boolean
+    /**
      * For a stock frozen onchain with a lock: the market trades it again, away from that lock's limit. The
      * freeze stands until the timelock lifts it, and while it stands a statement that says the stock closed
      * locked there sends a position's exit through the escape hatch to the far end of the band.
@@ -687,6 +692,7 @@ export class RiskKernel implements RiskApi {
           ...this.stress(instrument.id),
           limitUsedBps: watch.usedBps,
           limitSide: watch.side,
+          limitKnown: watch.known,
           lockEnded: this.#day.lockEnded(instrument.id),
           broken: this.#broken.has(instrument.id),
         }
@@ -757,11 +763,16 @@ export class RiskKernel implements RiskApi {
   }
 
   /**
-   * The positions that stand, or may, as `account:symbol` with the account in lower case: the kernel notes every
-   * position whose fill it signs before it signs. Reconciliation asks for them when it may have missed the event of a
-   * first fill, in a block nobody could read.
+   * The positions that stand, or may, as `account:symbol` with the account in lower case: those the kernel's index
+   * holds or may hold, and every opening it reserved, is signing, locked, or signed and the chain does not have yet.
+   * The kernel notes every position whose fill it signs before it signs, and reads it again until the chain has the
+   * fill or its time is up. Reconciliation and the engine's charge of the night ask for them when they may have missed
+   * the event of a fill, in a block nobody could read: one that opened a position they hold as closed, or a first one.
    */
-  readonly standingPositions = (): string[] => [...this.#o.positions.standing()].sort()
+  readonly standingPositions = (): string[] => [...this.#positionsStanding()].sort()
+
+  /** The same, as the engine asks for them. */
+  readonly standing = (): Promise<readonly string[]> => Promise.resolve(this.standingPositions())
 
   /** The symbols in which reconciliation's difference stands. */
   get broken(): readonly number[] {
@@ -2265,6 +2276,11 @@ export class RiskKernel implements RiskApi {
       return reject('CLOSE_ONLY', 'Too few sources show the FX rate that everything converts at.')
     }
     const watch = this.#day.watchOf(instrument.id)
+    // A kernel that started again outside a session, with nothing written down of how the stock stood at the day's last
+    // look, opens nothing in it until a look of the session: the stock may stand at its limit.
+    if (!watch.known) {
+      return reject('CLOSE_ONLY', NOT_SEEN_SINCE_A_RESTART)
+    }
     if (watch.stressLevel >= 2) {
       return reject(
         'NEAR_LIMIT',
@@ -3084,6 +3100,13 @@ const TOO_LITTLE_TIME_TO_LOCK =
 /** What the owner of a position is told when an order would add to it while its request to close stands. */
 export const CLOSE_REQUESTED =
   'You have asked the desk to close this position. Take the request back before you add to it.'
+
+/**
+ * What a client is told of a stock that a kernel which started again outside a session has not yet seen against its
+ * limit, with nothing written down of the day's last look: the stock may stand at its limit.
+ */
+export const NOT_SEEN_SINCE_A_RESTART =
+  'The risk kernel started again and has not yet seen how this stock stands against its limit. Until the session looks, positions in it can only be reduced.'
 
 /** What an account that is not one of the desk's bots is told when it would open a position in the drill stock. */
 export const DRILL_STOCK =

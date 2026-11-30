@@ -45,6 +45,7 @@ import type { Break, DailyReport, ReconLatest, StatementLine } from '@desk/recon
 import type { RelayApi } from '@desk/relayer'
 import {
   DRILL_STOCK,
+  NOT_SEEN_SINCE_A_RESTART,
   EMPTY_BOOK,
   marginTermsOf,
   type AlertReason,
@@ -4299,7 +4300,7 @@ function whyNotClose(
 }
 
 /** Whether a position can be opened in a symbol right now by what is known without asking the chain, and why not. */
-function whyNotOpen(
+export function whyNotOpen(
   symbolId: number,
   terms: Terms,
   seen: KernelView['symbols'][number] | undefined,
@@ -4323,6 +4324,8 @@ function whyNotOpen(
   if (terms.kind === 1 && !terms.daySession) return no('Stocks open in the day session only.')
   if (terms.bandDay !== terms.today) return no('The band of the day is not set yet.')
   if (seen?.broken) return no('Reconciliation found a difference in this symbol.')
+  // A kernel of before says nothing of it: that one held every stock as it found it at its first look.
+  if (seen?.limitKnown === false) return no(NOT_SEEN_SINCE_A_RESTART)
   if ((seen?.level ?? 0) >= 2) return no('The stock is near its daily limit.', 'NEAR_LIMIT')
   return { open: true, why: null }
 }

@@ -850,6 +850,33 @@ describe('a restart of the risk kernel loses nothing', () => {
     await booksBalance(world)
   }, 60_000)
 
+  it('started over lunch, holds what the last look of the morning found', async () => {
+    const { stack, chain } = world
+    // Lunch of day 1: the exchange does not trade, and the kernel does not look at the stocks.
+    await world.goTo(world.at(1, 0.275))
+    expect(stack.kernel.day.watchOf(SONY)).toMatchObject({
+      stressLevel: 2,
+      side: 'up',
+      known: true,
+    })
+    stack.kill('kernel')
+    await stack.start('kernel')
+    await chain.scheduler.advanceBy(3_000)
+    expect(stack.kernel.day.warm).toBe(true)
+    // What the morning's last look found was written down, and holds until the afternoon looks again.
+    expect(stack.kernel.day.watchOf(SONY)).toMatchObject({
+      stressLevel: 2,
+      side: 'up',
+      known: true,
+    })
+    expect(stack.kernel.day.watchOf(TOYOTA)).toMatchObject({ stressLevel: 0, known: true })
+    const opening = { symbolId: SONY, isBuy: true, size: 10n, slippageBps: 80n }
+    const refused = await world.during(bob.order(opening), 1_500)
+    expect(refused).toMatchObject({ status: 'rejected', reason: 'NEAR_LIMIT' })
+    expect((await bob.position(SONY)).size).toBe(0n)
+    await booksBalance(world)
+  }, 60_000)
+
   it('has closed nothing by restarting, and reopened nothing', async () => {
     expect(await statesOf(world)).toEqual(INSTRUMENTS.map(() => SYMBOL_STATE.open))
   })

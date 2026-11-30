@@ -1,5 +1,5 @@
 import type { Journal } from '@desk/runtime'
-import type { Address } from 'viem'
+import { isAddress, type Address } from 'viem'
 import type { DeskReader, OnchainPosition } from './reader.ts'
 import type { ChainWatch, DeskEvent, PassedBlock } from './watch.ts'
 
@@ -114,13 +114,21 @@ export class PositionIndex {
   }
 
   /**
-   * Marks every position the index knows, and every takeover book, as changed at `atLeast`: each is read again, and a
-   * read of an earlier block does not count. For a block whose events nobody heard, and for whoever must build on
+   * Marks every position that stands or may, and every takeover book, as changed at `atLeast`: each is read again, and
+   * a read of an earlier block does not count. For a block whose events nobody heard, and for whoever must build on
    * the chain's state without the latest events. A change an audit found at or after that block may be told of by
    * the block's events, which nobody will hear: it is no longer held against the node of the events.
+   *
+   * A position read with nothing in it is not marked. Only a fill opens it again, and the risk kernel signs every fill:
+   * the kernel reads the position of each fill it signed until the chain has the fill or its time is up, and a service
+   * that signs no fills learns from the kernel which positions stand (`learn`). So what a notice has read costs as much
+   * as what stands, and not as much as every position the desk ever had.
    */
   everythingChanged(atLeast = 0n): void {
-    for (const key of this.#known.keys()) this.#mark(key, atLeast)
+    for (const [key, known] of this.#known) {
+      if (known.position?.size === 0n && !this.#stale.has(key)) continue
+      this.#mark(key, atLeast)
+    }
     for (const key of [...this.#books.keys(), ...this.#booksFrom.keys()]) {
       this.#books.delete(key)
       this.#markBook(key, atLeast)
@@ -180,6 +188,26 @@ export class PositionIndex {
       this.#known.set(key, { account, symbolId, position: null })
     }
     this.#mark(key, atLeast)
+  }
+
+  /**
+   * Notes each position of `keys`, by `account:symbol`, that the index does not hold as standing: it is read with the
+   * next ask. For a service that signs no fills, with the positions the risk kernel says stand: a fill in a block whose
+   * events the service went past or has not read may have opened one that the index holds as closed, or has never
+   * heard of. Asks nothing.
+   * @returns How many it noted.
+   */
+  learn(keys: readonly string[]): number {
+    const standing = this.standing()
+    let learned = 0
+    for (const key of keys) {
+      const [account, symbol] = key.split(':')
+      if (!account || !symbol || !isAddress(account) || !/^[0-9]+$/.test(symbol)) continue
+      if (standing.has(`${account.toLowerCase()}:${symbol}`)) continue
+      this.note(account, BigInt(symbol))
+      learned += 1
+    }
+    return learned
   }
 
   #mark(key: string, atLeast: bigint): void {

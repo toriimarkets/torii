@@ -135,7 +135,9 @@ export class StressWatch {
 
   /** The stress level of a symbol right now. */
   levelOf(symbolId: number): StressLevel {
-    const limit = this.#day.watchOf(symbolId).stressLevel
+    const watch = this.#day.watchOf(symbolId)
+    // A stock that a kernel which started again has not seen yet stands as one near its limit until it has.
+    const limit = watch.known ? watch.stressLevel : 2
     if (limit >= 2) return limit
     const watched = this.#watched.get(symbolId)
     return watched && this.#o.scheduler.now() < watched.alertUntilMs ? 1 : 0

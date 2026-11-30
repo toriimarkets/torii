@@ -37,7 +37,7 @@ import {
   type TxSender,
   type WatchFailing,
 } from '@desk/sdk'
-import { decodeFunctionData, isAddress, keccak256, toHex, type Address, type Hex } from 'viem'
+import { decodeFunctionData, keccak256, toHex, type Address, type Hex } from 'viem'
 import {
   breakKey,
   interestOf,
@@ -359,7 +359,10 @@ export class Recon {
   /** Work that failed and is tried again from `#againAtMs`. */
   #failing: ReconLatest['failing'] = null
   #againAtMs = 0
-  /** When reconciliation last asked the risk kernel which positions stand: a block gone past after that asks again. */
+  /**
+   * When reconciliation last asked the risk kernel which positions stand: a block gone past after that asks again. Never,
+   * until it first asks: one that starts again knows nothing of the blocks gone past before, and asks at its first look.
+   */
   #learnedAtMs = Number.NEGATIVE_INFINITY
   /** The oldest day that has no statement, as far as this process knows. */
   #nextDay: number | undefined
@@ -1080,16 +1083,17 @@ export class Recon {
 
   /**
    * Every open position as the chain has it now. The events are read up to now first, for `EVENTS_WAITED_MS` at the most,
-   * whether the reading fails or is only slow: then every position reconciliation knows is read again. Without the latest
-   * events, or after a block gone past, reconciliation also asks the risk kernel which positions stand: one opened in a
-   * block nobody heard would be missing from the count of its symbol, and close the symbol to everybody else.
+   * whether the reading fails or is only slow: then every position reconciliation holds as standing, or has not read, is
+   * read again. Without the latest events, after a block gone past, and at its first look since it started,
+   * reconciliation also asks the risk kernel which positions stand: one opened in a block nobody heard, a first one or
+   * one read closed before, would be missing from the count of its symbol, and close the symbol to everybody else.
    */
   async #openPositions(what: string): Promise<Awaited<ReturnType<PositionIndex['open']>>> {
     const { reader, positions, scheduler, logger } = this.#o
     const looked = await settledWithin(scheduler, positions.sync(), EVENTS_WAITED_MS)
     if (looked.outcome !== 'done') {
       logger.warn(
-        `${what} goes on without the latest events: from every position known, read again now`,
+        `${what} goes on without the latest events: from every position that stands, read again now`,
         {
           looked: looked.outcome,
           ...(looked.outcome === 'failed' ? { error: firstLineOf(looked.error) } : {}),
@@ -1097,9 +1101,12 @@ export class Recon {
       )
       positions.everythingChanged()
     }
+    // Asked also at the first look of a reconciliation that started: the blocks a watch went past are kept in no store,
+    // and one gone past before may hold a fill that nothing will tell of.
     const lastPassed = positions.passed.at(-1)?.atMs
     if (
       looked.outcome !== 'done' ||
+      this.#learnedAtMs === Number.NEGATIVE_INFINITY ||
       (lastPassed !== undefined && lastPassed >= this.#learnedAtMs)
     ) {
       await this.#learnFromTheKernel()
@@ -1124,15 +1131,7 @@ export class Recon {
       )
       return
     }
-    const known = positions.standing()
-    let learned = 0
-    for (const key of keys) {
-      const [account, symbol] = key.split(':')
-      if (!account || !symbol || !isAddress(account) || !/^[0-9]+$/.test(symbol)) continue
-      if (known.has(`${account.toLowerCase()}:${symbol}`)) continue
-      positions.note(account, BigInt(symbol))
-      learned += 1
-    }
+    const learned = positions.learn(keys)
     this.#learnedAtMs = askedAtMs
     if (learned > 0) {
       logger.warn('positions that no event told reconciliation of, learned from the risk kernel', {

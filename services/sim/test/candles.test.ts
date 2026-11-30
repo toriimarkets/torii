@@ -176,6 +176,51 @@ describe('candles of the simulated price', () => {
       new CandleBook(market(), clock).candles(USD_JPY.id, '1d', now),
     )
   }, 60_000)
+  it('are worked out ahead of any request, and a request meanwhile waits behind one slice of that at the most', async () => {
+    const now = at(30, 0.4)
+    const warmed = new CandleBook(market(), clock)
+    // Who each slice was of, in the order the slices ran: each pause comes right after its slice.
+    const slices: string[] = []
+    const pauseOf = (who: string) => async (): Promise<void> => {
+      slices.push(who)
+      await Promise.resolve()
+    }
+    const warming = warmed.warm([USD_JPY.id, TOYOTA], ['1h', '1d'], () => now, pauseOf('warm'))
+    // A chart asks for a symbol the warm-up has not come to.
+    const asked = warmed.fill(KIOXIA, '1d', () => now, pauseOf('chart'))
+    const [worked] = await Promise.all([warming, asked])
+    expect(worked).toBe(4)
+    // The chart's first slice ran after one slice of the warm-up, and the two took turns until the chart had its own.
+    expect(slices.indexOf('chart')).toBe(1)
+    const chartSlices = slices.filter((who) => who === 'chart').length
+    expect(chartSlices).toBe(30)
+    expect(slices.slice(0, 2 * chartSlices)).toEqual(
+      Array.from({ length: 2 * chartSlices }, (_, index) => (index % 2 === 0 ? 'warm' : 'chart')),
+    )
+    // Everything it worked out is kept: an answer of any of them walks nothing more, and is what it is worked out whole.
+    for (const symbolId of [USD_JPY.id, TOYOTA]) {
+      for (const interval of ['1h', '1d'] as const) {
+        expect(warmed.workOut(symbolId, interval, now, 1)).toBe(true)
+        expect(warmed.candles(symbolId, interval, now)).toEqual(
+          new CandleBook(market(), clock).candles(symbolId, interval, now),
+        )
+      }
+    }
+    // Told to stop, it begins nothing more.
+    const stopped = new CandleBook(market(), clock)
+    expect(
+      await stopped.warm(
+        [TOYOTA],
+        ['1d'],
+        () => now,
+        pauseOf('warm'),
+        () => true,
+      ),
+    ).toBe(0)
+    // What it did not begin is still lacking: one candle worked out, and more to come.
+    expect(stopped.workOut(TOYOTA, '1d', now, 1)).toBe(false)
+  }, 60_000)
+
   it('answer no more than sixty simulated days, whatever the interval, and the hours of a day begin at its morning open', () => {
     const book = new CandleBook(market(), clock)
     const now = at(80, 0.5)

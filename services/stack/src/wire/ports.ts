@@ -25,6 +25,7 @@ import {
   drillEvents,
   DRILLS,
   isCandleInterval,
+  WARMED_INTERVALS,
   type DrillName,
   type DrillParams,
   type SimEvent,
@@ -173,16 +174,64 @@ export function deskNodeRequests(
 
 // ---------------------------------------------------------------------- the simulator
 
-/** What the simulator offers: the feed to all, trading and the candles of a chart to the engine, its records to the kernel and to reconciliation. */
+/** How long the warm-up of the candles waits after each day of the path it works out: the feed answers meanwhile. */
+const WARM_PAUSE_MS = 10
+
+/** The instant the candles of a chart end at: a second before now, so that a chart shows no move before the desk can quote it. */
+const candlesAsOf = (scheduler: Scheduler) => (): number => scheduler.now() - DEMO.candlesBehindMs
+
+/**
+ * Works out the candles of the long intervals for every symbol ahead of any request (`CandleBook.warm`), a day of the
+ * path at a time with a pause after each, and says in the log how long it took. For the simulator as a process, once it
+ * listens: a chart's first answer after a restart does not wait for sixty days of the path.
+ * @param stopped Asked before each symbol and interval: once the process stops, nothing more is begun.
+ */
+export function warmCandles(
+  candles: CandleBook,
+  scheduler: Scheduler,
+  logger: Logger,
+  stopped: () => boolean,
+): Promise<void> {
+  const startedMs = scheduler.now()
+  return candles
+    .warm(
+      INSTRUMENTS.map((instrument) => instrument.id),
+      WARMED_INTERVALS,
+      candlesAsOf(scheduler),
+      () => scheduler.sleep(WARM_PAUSE_MS),
+      stopped,
+    )
+    .then(
+      (done) => {
+        logger.info('the candles of the long intervals are worked out', {
+          intervals: WARMED_INTERVALS,
+          worked: done,
+          ms: scheduler.now() - startedMs,
+        })
+      },
+      (error: unknown) => {
+        // A chart's own request works out what it lacks all the same.
+        logger.warn('the candles of the long intervals were not all worked out', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      },
+    )
+}
+
+/**
+ * What the simulator offers: the feed to all, trading and the candles of a chart to the engine, its records to the kernel
+ * and to reconciliation.
+ * @param candles The candles it answers with: the process warms them once it listens.
+ */
 export function simulatorRoutes(
   simulator: Simulator,
   scheduler: Scheduler,
   clock: ClockConfig,
+  candles: CandleBook = new CandleBook(simulator.market, clock),
 ): Routes {
   const venue = hedgeVenueOf(simulator)
   const view = hedgeViewOf(simulator)
   const books = providerBooksOf(simulator)
-  const candles = new CandleBook(simulator.market, clock)
   return {
     'feed.snapshot': {
       allow: only('engine', 'kernel', 'recon'),
@@ -199,7 +248,7 @@ export function simulatorRoutes(
             'candles are of a symbol the desk lists, in 1m, 5m, 15m, 1h, 4h, 8h or 1d',
           )
         }
-        const asOf = (): number => scheduler.now() - DEMO.candlesBehindMs
+        const asOf = candlesAsOf(scheduler)
         await candles.fill(symbolId as number, interval, asOf, () => scheduler.sleep(0))
         return candles.candles(symbolId as number, interval, asOf())
       },
@@ -349,7 +398,7 @@ export function kernelRoutes(kernel: RiskKernel): Routes {
       },
     },
     'risk.standing': {
-      allow: only('recon'),
+      allow: only('recon', 'engine'),
       handle: (): string[] => kernel.standingPositions(),
     },
   }
@@ -417,6 +466,14 @@ export function remoteRisk(
     },
     cosignForced: (request) => there.cosignForced(request),
     cosignInterest: (request) => there.cosignInterest(request),
+    standing: async () => {
+      const keys = await client.call<unknown>('risk.standing', [], 5_000)
+      // An answer of another shape says nothing: the charge of the night waits for one that does.
+      if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === 'string')) {
+        throw new Error('the risk kernel did not say which positions stand')
+      }
+      return keys
+    },
     stressOf: (symbolId) => (heard() ? (stress.get(symbolId) ?? 0) : 1),
     view: () => there.view(),
     positions: () => (heard() ? positions : null),

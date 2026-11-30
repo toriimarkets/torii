@@ -479,6 +479,7 @@ export async function startStack(
       },
       cosignForced: (request) => to((inner) => inner.cosignForced(request)),
       cosignInterest: (request) => to((inner) => inner.cosignInterest(request)),
+      standing: () => to((inner) => inner.standing()),
       // A kernel that is away says nothing calm about a market it does not watch.
       stressOf: (symbolId) => kernel()?.stressOf(symbolId) ?? 1,
     }

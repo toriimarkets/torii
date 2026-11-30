@@ -1,8 +1,8 @@
 import { BASE_SEPOLIA_CHAIN_ID } from '@desk/sdk'
-import { layOutCalendar, Simulator } from '@desk/sim'
+import { CandleBook, layOutCalendar, Simulator } from '@desk/sim'
 import { serveRpc } from '@desk/wire'
 import { describeError } from '../wire/errors.ts'
-import { simulatorRoutes } from '../wire/ports.ts'
+import { simulatorRoutes, warmCandles } from '../wire/ports.ts'
 import { callersOf, numberSetting, processBase, run, setting, type Env } from './config.ts'
 import { seedProblem } from './settings.ts'
 
@@ -27,14 +27,19 @@ export async function startSimulator(env: Env): Promise<() => Promise<void>> {
     if (unfit) throw new Error(`The simulator does not start on the public testnet. ${unfit}.`)
   }
   const simulator = new Simulator({ seed, clock }, scheduler, store)
+  const candles = new CandleBook(simulator.market, clock)
   const server = await serveRpc({
     port: numberSetting(env, 'DESK_PORT', 8081),
     callers: callersOf(env),
-    routes: simulatorRoutes(simulator, scheduler, clock),
+    routes: simulatorRoutes(simulator, scheduler, clock, candles),
     logger,
     describe: describeError,
   })
   logger.info('the simulator is listening', { port: server.port, events: simulator.log.length })
+  let closing = false
+  // The candles whose first answer walks the most of the path are worked out before a chart asks, and the feed answers
+  // meanwhile.
+  scheduler.spawn(() => warmCandles(candles, scheduler, logger, () => closing))
   // The calendar of drills is laid out a simulated day ahead, unless this desk is told to have none.
   let stopped = env.DESK_CALENDAR === 'off'
   const layOut = (): void => {
@@ -49,6 +54,7 @@ export async function startSimulator(env: Env): Promise<() => Promise<void>> {
   layOut()
   return async () => {
     stopped = true
+    closing = true
     await server.close()
   }
 }

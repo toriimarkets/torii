@@ -15,7 +15,7 @@ import type { EngineOptions } from './engine.ts'
 const FX_SYMBOL = 1
 /**
  * How long the charge of a night waits for the chain's events to be read up to now, whether the reading fails or is only
- * slow. Then it goes on from every position the engine knows, read again.
+ * slow. Then it goes on from every position that stands, read again, with those the risk kernel says stand.
  */
 const EVENTS_WAITED_MS = 30_000
 const BY_ID = new Map(INSTRUMENTS.map((instrument) => [BigInt(instrument.id), instrument]))
@@ -80,6 +80,12 @@ export class Financing {
   readonly #charged: ((item: InterestItem, txHash: Hex) => void) | undefined
   /** The last day whose interest is in. */
   #day = -1
+  /**
+   * When this engine last noted the positions the risk kernel says stand, by its clock. Never, until it first asks: the
+   * blocks a watch went past are kept in no store, so an engine that starts again knows nothing of those it went past
+   * before, and asks at its first charge.
+   */
+  #learnedAtMs = Number.NEGATIVE_INFINITY
   #busy = false
   #retryAtMs = 0
 
@@ -168,15 +174,49 @@ export class Financing {
     if (fxPx === null) return 'wait'
 
     // The whole book as the chain has it at this moment: the events are read up to now first, for half a minute at the
-    // most, whether the reading fails or is only slow. Then every position the engine knows is read again: a night is
+    // most, whether the reading fails or is only slow. Then every position that stands is read again: a night is
     // charged on its day, whatever the node of the events does.
     const looked = await settledWithin(scheduler, positions.sync(), EVENTS_WAITED_MS)
     if (looked.outcome !== 'done') {
       logger.warn(
-        "the night's interest is charged without the latest events: from every position known, read again now",
+        "the night's interest is charged without the latest events: from every position that stands, read again now",
         { day: today, looked: looked.outcome },
       )
       positions.everythingChanged()
+    }
+    // The engine's index hears of a position from the chain's events alone. A fill in a block whose events it went past,
+    // or has not read, may have opened one that it holds as closed or never heard of. The kernel signed that fill and
+    // says which positions stand: it is asked without the latest events, after a block gone past, and at the first
+    // charge of an engine that started, which may have gone past one before. A night that is not charged is not charged
+    // later.
+    const lastPassed = positions.passed.at(-1)?.atMs
+    if (
+      looked.outcome !== 'done' ||
+      this.#learnedAtMs === Number.NEGATIVE_INFINITY ||
+      (lastPassed !== undefined && lastPassed >= this.#learnedAtMs)
+    ) {
+      const askedAtMs = scheduler.now()
+      let keys: readonly string[]
+      try {
+        keys = await risk.standing()
+      } catch (error) {
+        logger.warn(
+          "the risk kernel could not say which positions stand: the night's interest waits",
+          {
+            day: today,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        )
+        return 'wait'
+      }
+      const learned = positions.learn(keys)
+      this.#learnedAtMs = askedAtMs
+      if (learned > 0) {
+        logger.warn('positions that no event told the engine of, learned from the risk kernel', {
+          day: today,
+          learned,
+        })
+      }
     }
     const open = await positions.open(reader)
     const clientShort = new Map<bigint, bigint>()
