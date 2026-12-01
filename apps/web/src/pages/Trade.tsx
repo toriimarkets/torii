@@ -126,6 +126,7 @@ export function Trade(props: {
     connected: wallet.address !== undefined,
     walletChainId: wallet.chainId,
     deskChainId: config.chainId,
+    read: account.data !== undefined,
     funded,
     session: session !== null,
     declares,

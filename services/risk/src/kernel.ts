@@ -724,10 +724,16 @@ export class RiskKernel implements RiskApi {
 
   /**
    * For the open API, to refuse at no cost what the shares refuse: the positions that stand or are on their way, by
-   * `account:symbol`, and the network addresses whose orders have opened as many as one address may. Asks nothing. The
-   * addresses are for the open API alone, never for a page.
+   * `account:symbol`, and the network addresses whose orders have opened as many as one address may. And `held`, the
+   * tighter set: those read with a size and those on their way, so that an account that once held a position is not
+   * taken for one that holds one in the kernel's first seconds. Asks nothing. The addresses are for the open API alone,
+   * never for a page.
    */
-  positionShares(): { readonly keys: readonly string[]; readonly fullSources: readonly string[] } {
+  positionShares(): {
+    readonly keys: readonly string[]
+    readonly held: readonly string[]
+    readonly fullSources: readonly string[]
+  } {
     const keys = this.#positionsStanding()
     const bySource = new Map<string, number>()
     for (const key of keys) {
@@ -737,7 +743,7 @@ export class RiskKernel implements RiskApi {
     const fullSources = [...bySource]
       .filter(([, count]) => count >= STARTING_VALUES.positionsOfAnAddress)
       .map(([source]) => source)
-    return { keys: [...keys], fullSources }
+    return { keys: [...keys], held: [...this.#positionsHeld()], fullSources }
   }
 
   /** What decides which positions the desk must act on, for the operator and for tests. */
@@ -2732,6 +2738,22 @@ export class RiskKernel implements RiskApi {
    * or may hold, and every opening that is reserved, being signed, locked, or signed and not on the chain yet. Asks
    * nothing.
    */
+  /**
+   * The positions the kernel's index has read with a size, and those on their way through the kernel: no position that
+   * is only known and not read yet, as every one the index ever knew is right after a start.
+   */
+  #positionsHeld(): Set<string> {
+    const keys = this.#o.positions.held()
+    for (const item of [...this.#held.values(), ...this.#inFlight.values()]) {
+      if (item.opening) keys.add(`${item.account.toLowerCase()}:${item.symbolId}`)
+    }
+    const now = this.#o.scheduler.now()
+    for (const [key, untilMs] of this.#takenUp) {
+      if (untilMs >= now) keys.add(key)
+    }
+    return keys
+  }
+
   #positionsStanding(): Set<string> {
     const keys = this.#o.positions.standing()
     for (const item of [...this.#held.values(), ...this.#inFlight.values()]) {

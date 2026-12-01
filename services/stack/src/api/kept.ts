@@ -79,6 +79,15 @@ export interface KeptAccountsOptions {
   /** How many of the other reads one caller may cause in a minute. */
   readonly byCaller?: number
   /**
+   * How many accounts a minute, over all callers, are read for looks at accounts that the desk knows by nothing but its
+   * note that the faucet was asked to pay them, or by its record of a read that showed them holding nothing, as after a
+   * restart. They are read apart from every other read of the minute: anybody can have either made, so looks at them
+   * never take the reads that clients' accounts need, nor those kept for what the desk marks itself.
+   */
+  readonly rememberedAMinute?: number
+  /** How many of those one caller may cause in a minute. */
+  readonly rememberedByCaller?: number
+  /**
    * Whether the desk may ask its node once more for an account: for a read that the desk itself marked,
    * for one that the account's own signed order needs, or for one that a caller causes. A text: it may
    * not, and why. Otherwise what is to be called when the read is over.
@@ -135,6 +144,10 @@ export class KeptAccounts<T> {
   #reads: number[] = []
   /** The reads of accounts that the desk had not marked as changed, with who asked. */
   #others: { readonly atMs: number; readonly caller: string | undefined }[] = []
+  readonly #rememberedAMinute: number
+  readonly #rememberedByCaller: number
+  /** The reads of accounts known by the faucet's note alone, with who asked: apart from every other read. */
+  #remembered: { readonly atMs: number; readonly caller: string | undefined }[] = []
 
   constructor(
     read: (account: Address) => Promise<T>,
@@ -150,6 +163,8 @@ export class KeptAccounts<T> {
     this.#mostKept = options.mostKept ?? 5_000
     this.#keptForChanged = Math.min(options.keptForChanged ?? 20, this.#readsAMinute)
     this.#byCaller = options.byCaller ?? 12
+    this.#rememberedAMinute = options.rememberedAMinute ?? 6
+    this.#rememberedByCaller = Math.min(options.rememberedByCaller ?? 2, this.#rememberedAMinute)
     this.#room = options.room
   }
 
@@ -198,6 +213,20 @@ export class KeptAccounts<T> {
     return this.#reads.length
   }
 
+  /** How many reads of accounts known by the faucet's note alone the last minute saw. Not among `readsLastMinute`. */
+  get rememberedReadsLastMinute(): number {
+    const now = this.#now()
+    this.#remembered = this.#remembered.filter((one) => now - one.atMs < 60_000)
+    return this.#remembered.length
+  }
+
+  /** Whether an account known by the faucet's note alone may be read once more now, within its own allowance. */
+  #mayReadRemembered(caller: string | undefined): boolean {
+    if (this.rememberedReadsLastMinute >= this.#rememberedAMinute) return false
+    if (caller === undefined) return true
+    return this.#remembered.filter((one) => one.caller === caller).length < this.#rememberedByCaller
+  }
+
   /**
    * Whether the chain may be read once more now.
    *
@@ -213,9 +242,36 @@ export class KeptAccounts<T> {
     return this.#others.filter((one) => one.caller === caller).length < this.#byCaller
   }
 
+  /**
+   * Reads an account again at once, whatever is kept of it, for the desk's own code: the chain's events told of a change
+   * that is to be decided on now. As the account's own signed work is read: not from what is kept, within the minute's
+   * reads and the node's room as a read that no caller made. Where there is no room, nothing is read: what is kept is
+   * shown, and read again when next asked for.
+   */
+  reread(account: Address): Promise<T> | undefined {
+    const key = account.toLowerCase()
+    if (this.#kept.has(key)) this.#stale.add(key)
+    try {
+      return this.get(account, undefined, true)
+    } catch {
+      return undefined
+    }
+  }
+
   /** What is kept of an account, however old, without reading the chain. */
   peek(account: string): Promise<T> | undefined {
     return this.#kept.get(account.toLowerCase())?.value
+  }
+
+  /**
+   * What is kept of an account while nothing is known to have changed it since it was read, however old the read, and
+   * no change was heard of at a block that the read is not known to reach. Undefined otherwise. It reads nothing.
+   */
+  unchanged(account: string): Promise<T> | undefined {
+    const key = account.toLowerCase()
+    const kept = this.#kept.get(key)
+    if (kept === undefined || this.#stale.has(key) || this.#changed.has(key)) return undefined
+    return this.#atLeast.has(key) ? undefined : kept.value
   }
 
   /**
@@ -246,10 +302,19 @@ export class KeptAccounts<T> {
   /**
    * @param from Who asks, as the open API names its callers. Left out by the desk's own code.
    * @param forOwner The read is for something the account itself signed.
+   * @param allowance `remembered` for a look at an account that the desk knows by nothing but its note that the faucet
+   * was asked to pay it: its read comes out of an allowance of its own, and out of no other. `holder` for a look at an
+   * account that holds a position: its read is the account's own, as one the desk marked is, and none of the others'.
+   * Such accounts are as few as the positions the desk holds at once.
    * @throws {TooBusyError} if the account was never read and no read is to be had: the
    * minute's reads are used up, or this caller's share of them is.
    */
-  get(account: Address, from?: string, forOwner = false): Promise<T> {
+  get(
+    account: Address,
+    from?: string,
+    forOwner = false,
+    allowance: 'shared' | 'remembered' | 'holder' = 'shared',
+  ): Promise<T> {
     if (!/^0x[0-9a-fA-F]{40}$/.test(account)) throw new InvalidRequestError('not an address')
     // Counted by the key of the network address: the addresses of one IPv6 /64 are one caller.
     const caller = from === undefined ? undefined : callerKey(from)
@@ -272,8 +337,11 @@ export class KeptAccounts<T> {
       this.#kept.set(key, kept)
       return kept.value
     }
-    const byDesk = this.#byDesk.has(key)
-    if (!this.#mayRead(byDesk, caller, now)) {
+    const markedByDesk = this.#byDesk.has(key)
+    // A read the desk marked, and a look at an account that holds a position, are the account's own: not the others'.
+    const byDesk = markedByDesk || allowance === 'holder'
+    const remembered = allowance === 'remembered' && !byDesk && !forOwner
+    if (!(remembered ? this.#mayReadRemembered(caller) : this.#mayRead(byDesk, caller, now))) {
       if (kept) return kept.value
       throw new TooBusyError()
     }
@@ -286,8 +354,11 @@ export class KeptAccounts<T> {
       if (kept) return kept.value
       throw new TooBusyError(over)
     }
-    this.#reads.push(now)
-    if (!byDesk) this.#others.push({ atMs: now, caller })
+    if (remembered) this.#remembered.push({ atMs: now, caller })
+    else {
+      this.#reads.push(now)
+      if (!byDesk) this.#others.push({ atMs: now, caller })
+    }
     const mine = { atMs: now, value: this.#read(account) }
     if (over) mine.value.then(over, over)
     this.#kept.delete(key)
@@ -305,7 +376,7 @@ export class KeptAccounts<T> {
           // Of a block before the event that marked it: shown, and read again under the same mark when next asked for.
           this.#stale.add(key)
           this.#changed.add(key)
-          if (byDesk) this.#byDesk.add(key)
+          if (markedByDesk) this.#byDesk.add(key)
         }
       },
       () => {

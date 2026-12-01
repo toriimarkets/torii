@@ -89,6 +89,7 @@ import { Books } from './books.ts'
 import { Declarations, type DeclarationKept } from './declarations.ts'
 import { Levels, type LevelsKept } from './levels.ts'
 import { Depositors, type DepositorKept } from './depositors.ts'
+import { Remembered, type RememberedKept } from './remembered.ts'
 import { Financing } from './financing.ts'
 import { History, type ActivityRecord, type HistoryEntry } from './history.ts'
 import { ClientScores, InventoryLedger, SlippageBudget } from './instant.ts'
@@ -386,6 +387,8 @@ export class Engine implements ForcedExecutor {
    * not among them, and that the desk keeps nothing of, holds nothing. Kept through a restart.
    */
   readonly depositors: Depositors
+  /** The accounts the faucet paid, or found paid, that neither deposited nor traded: kept through a restart. */
+  readonly remembered: Remembered
   /**
    * The accounts whose owners declared that they are not U.S. persons and not in the United States: the open API
    * takes the first opening of an account after its declaration. Kept through a restart.
@@ -535,6 +538,7 @@ export class Engine implements ForcedExecutor {
     this.#sessionLog = store.journal<SessionRecord>('sessions')
     for (const record of this.#sessionLog.read()) this.#takeSession(record)
     this.depositors = new Depositors(store.journal<DepositorKept>('depositors'))
+    this.remembered = new Remembered(store.journal<RememberedKept>('remembered'))
     this.declarations = new Declarations(store.journal<DeclarationKept>('declarations'))
     this.levels = new Levels(store.slot<Readonly<Record<string, LevelsKept>>>('levels'))
     // Every change of a position reaches the history: a fill that opens or adds takes the position's levels away.
@@ -833,7 +837,7 @@ export class Engine implements ForcedExecutor {
   /**
    * What the vault's events say of an account. Deposits that reach the least margin make the account one that
    * holds something, which is written down, whether the desk sent them or the account's owner sent them to the
-   * vault directly. And whatever
+   * vault directly, and a payment out of the vault ends that, which is written down as well. And whatever
    * moves an account's collateral or its withdrawal tells whoever keeps what it read of the account to read it
    * again, at the event's block or later.
    */
@@ -841,9 +845,20 @@ export class Engine implements ForcedExecutor {
     if (!VAULT_ACCOUNT_EVENTS.has(event.eventName)) return
     const { trader } = event.args as { trader?: Address }
     if (trader === undefined) return
+    // A read of a block before this event says nothing of what it did: the record takes no verdict of it.
+    this.depositors.heard(trader, event.blockNumber)
     if (event.eventName === 'Deposited') {
       const { amount } = event.args as { amount?: bigint }
-      this.depositors.note(trader, amount ?? 0n)
+      this.depositors.note(trader, amount ?? 0n, event.blockNumber)
+    }
+    // Money out of the vault ends the record's vouching for the account, not its knowing: the open API reads it, and
+    // the read decides. Only for an account the record names or that traded: a millionth in and out by a wallet made
+    // for the purpose makes nobody one the desk knows.
+    if (
+      (event.eventName === 'Withdrawn' || event.eventName === 'EscapeWithdrawn') &&
+      (this.depositors.names(trader) || this.history.of(trader, 1).length > 0)
+    ) {
+      this.depositors.paidOut(trader, event.blockNumber)
     }
     this.history.touch(trader, event.blockNumber)
   }

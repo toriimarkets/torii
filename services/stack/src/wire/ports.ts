@@ -347,8 +347,15 @@ export interface Heartbeat {
   readonly stress: readonly (readonly [symbolId: number, level: StressLevel])[]
   /** The positions that stand at the desk and how many may stand at once, by the kernel's count. */
   readonly positions: { readonly standing: number; readonly atOnce: number }
-  /** Which stand, by `account:symbol`, and the network addresses at their share: for the open API alone. */
-  readonly shares: { readonly keys: readonly string[]; readonly fullSources: readonly string[] }
+  /**
+   * Which stand, by `account:symbol`, which of them were read with a size or are on their way (`held`), and the network
+   * addresses at their share: for the open API alone.
+   */
+  readonly shares: {
+    readonly keys: readonly string[]
+    readonly held: readonly string[]
+    readonly fullSources: readonly string[]
+  }
 }
 
 /** What the risk kernel says of the positions that stand, for the open API to refuse at no cost what it would refuse. */

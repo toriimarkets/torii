@@ -147,6 +147,8 @@ export interface ApiSources {
     readonly atOnce: number
     /** Which stand or are on their way, by `account:symbol`. */
     readonly keys?: readonly string[]
+    /** Of those, which were read with a size or are on their way: none that is only known, as right after a start. */
+    readonly held?: readonly string[]
     /** The network addresses, by key, whose orders have opened as many positions that stand as one address may. */
     readonly fullSources?: readonly string[]
   } | null
@@ -391,6 +393,12 @@ const WALLET_READ_KEPT_MS = 10 * 60_000
 
 /** How long after the desk asked the faucet for a wallet it takes no other ask for it: the relayer's own while. */
 const FAUCET_ASKED_A_MOMENT_AGO_MS = 10_000
+
+/**
+ * How often an account is read at the most because a payment out of the vault ended its vouching: as often as a read the
+ * chain's events alone made due is had for a look.
+ */
+const READ_AT_PAYMENT_EVERY_MS = 300_000
 
 /** What the relayer says of a wallet that has had the faucet's grant, and what the desk says of one it knows had it. */
 const HAD_ITS_GRANT = 'this address has had its test collateral: the faucet gives once'
@@ -856,6 +864,16 @@ export interface LevelsTakenBackView {
 
 export interface AccountView {
   readonly address: Address
+  /**
+   * Whether the desk knows the account and could not read it for this look: it started again a moment ago and has not
+   * read it since, and no read was to be had within what the caller may cause, or, for an account the desk knows by
+   * nothing but its note that the faucet was asked to pay it, within the allowance of such looks. Then every figure the
+   * chain holds,
+   * from `free` to `faucetClaimed` and `positions`, is given as zero, false or empty, and means nothing: the account is
+   * not new. Asked again shortly, it is read. False for every other look, an account the desk knows nothing of among
+   * them.
+   */
+  readonly loading: boolean
   /** Collateral in the vault that is not margin, six decimals. */
   readonly free: bigint
   /** Margin of open positions, and what is set aside for an order that the desk is hedging. */
@@ -1153,6 +1171,8 @@ export class DeskApi {
   readonly #hadTheirGrant = new Set<string>()
   /** When the desk last asked the relayer for the faucet's grant to each wallet, by wallet. */
   readonly #faucetAskedAt = new Map<string, number>()
+  /** When each account was last read because a payment out of the vault ended its vouching. */
+  readonly #readAtPayment = new Map<string, number>()
   /**
    * What a wallet the desk knows nothing else of held when a deposit named it: read once for the deposit, and kept, so
    * that deposits of a wallet that holds less than they name are refused at no cost from then on. Kept apart from what
@@ -1242,9 +1262,8 @@ export class DeskApi {
         // four addresses, held the desk at 555 for minutes (the review's ninth pass). A look at an account the desk
         // knows nothing of asks for no read at all (`account`).
         room: (account, why) => {
-          const own =
-            (why.byDesk || why.forOwner) &&
-            (this.#hasDeposited(account) || this.#funded.has(account.toLowerCase()))
+          const vouched = this.#hasDeposited(account) || this.#funded.has(account.toLowerCase())
+          const own = (why.byDesk || why.forOwner) && vouched
           // A caller that is turned away has the chain read only for the own signed work of an account that has
           // deposited: a client behind it is judged on what the chain holds. For a look, what is kept is shown.
           const away = this.#callerAway(why.caller)
@@ -1257,10 +1276,13 @@ export class DeskApi {
             const cooled = this.#awayFor(undefined, why.caller)
             if (cooled) return cooled
           }
+          // A caller's look at an account the desk vouches for is no stranger's work: it is counted for its caller, and
+          // such accounts are as many as the deposits that vouch for them. The desk's own reads with no caller stay as
+          // they are.
           const room = this.#node.room(NODE_COST.account, {
             caller: why.caller,
             kind: why.byDesk || why.forOwner ? 'reduce' : 'open',
-            stranger: !own,
+            stranger: !own && !(why.caller !== undefined && vouched),
             turnedAway: away,
           })
           return room.ok
@@ -1302,8 +1324,22 @@ export class DeskApi {
     // sent to the vault directly among it: the account is read again all the same, at the event's block or later.
     // An event makes no account one the desk reads that it kept nothing of, unless its deposits reach the least
     // margin: a deposit of a millionth makes nobody's wallet worth a read.
+    // A payment heard before the open API listened, as while the engine caught up after a start, is read all the same.
+    for (const account of this.#s.engine.depositors.takeAllToRead())
+      this.#paidOut(account as Address)
     history.onTouched((account, atBlock) => {
-      if (!this.#accounts.knows(account) && !this.#s.engine.depositors.has(account)) return
+      const { depositors } = this.#s.engine
+      // A payment out of the vault ends the vouching for an account, the record's or that of this run's reads, and the
+      // account is read at once: the read decides.
+      if (
+        depositors.takeToRead(account) ||
+        (depositors.isOut(account) && this.#depositors.has(account.toLowerCase()))
+      ) {
+        this.#accounts.changed(account, atBlock, 'heard')
+        this.#paidOut(account)
+        return
+      }
+      if (!this.#accounts.knows(account) && !depositors.has(account)) return
       // The engine's own lock or release of a lock touches the account with no block: work the desk took. One that the
       // vault's events told of, with the block of the event, a deposit, a withdrawal or its payment, may have been sent
       // without the desk, as often as its sender likes: what the desk relayed itself it marked when it was sent.
@@ -1318,9 +1354,31 @@ export class DeskApi {
     })
   }
 
+  /**
+   * A payment out of the vault ended the vouching for an account: its work is a stranger's from now, and it is read at
+   * once, with no caller, within the strangers' share, so that the read decides whether it is vouched for again. What
+   * gets it out stays its own meanwhile (`#holders`). One such read of an account in five minutes at the most: a payment
+   * of a millionth a minute would else buy a read a minute. A second payment within them leaves the account out, and
+   * stale until it is next asked for.
+   */
+  #paidOut(account: Address): void {
+    const key = account.toLowerCase()
+    this.#depositors.delete(key)
+    const now = this.#s.scheduler.now()
+    const last = this.#readAtPayment.get(key)
+    if (last !== undefined && now - last < READ_AT_PAYMENT_EVERY_MS) return
+    keepLastAt(this.#readAtPayment, key, now)
+    this.#accounts.reread(account)?.catch(() => undefined)
+  }
+
   /** How many accounts were read from the chain in the last minute. */
   get accountReadsLastMinute(): number {
     return this.#accounts.readsLastMinute
+  }
+
+  /** How many accounts known by the faucet's note alone were read in the last minute, apart from the others. */
+  get rememberedReadsLastMinute(): number {
+    return this.#accounts.rememberedReadsLastMinute
   }
 
   /** What the desk has asked its node against what it may, as the services were last asked. */
@@ -1328,13 +1386,34 @@ export class DeskApi {
     return this.#node.use
   }
 
-  /** What the chain was last read to hold for an account says whether its work is a depositor's, and what gets it out. */
+  /**
+   * What the chain was last read to hold for an account says whether its work is a depositor's, and what gets it out,
+   * and the engine's record of depositors, which outlives a restart, follows it both ways. A read of a block before the
+   * last event of the vault heard for the account, a deposit or a payment among them, says nothing of what that event did,
+   * and decides nothing.
+   */
   #noteDeposited(account: string, facts: AccountFacts): void {
     const key = account.toLowerCase()
+    const { depositors } = this.#s.engine
+    const last = depositors.lastEventBlock(account)
+    if (last !== undefined && facts.block < last) return
     if (holdsAtTheDesk(facts)) this.#addDepositor(account)
     else this.#depositors.delete(key)
     if (holdsAnything(facts)) keepLast(this.#holders, key, MOST_DEPOSITORS)
     else this.#holders.delete(key)
+    // Of an account the record knows or that traded, as for a payment: a read that a stranger can cause of an address
+    // made for the purpose writes nothing down. Of any other, only that it holds the least margin or a position, which
+    // nobody can make for nothing: an account whose deposit the engine never heard, as in a block its watch went past,
+    // is then known after a restart.
+    const holds = holdsAtTheDesk(facts) ? 'enough' : holdsAnything(facts) ? 'little' : 'nothing'
+    if (
+      holds !== 'enough' &&
+      !depositors.names(account) &&
+      this.#s.engine.history.of(account as Address, 1).length === 0
+    ) {
+      return
+    }
+    depositors.read(account, holds, facts.block)
   }
 
   #addDepositor(account: string): void {
@@ -1345,15 +1424,23 @@ export class DeskApi {
 
   /**
    * Whether an account's work is a depositor's, as far as the desk knows: it holds a position, or collateral of at
-   * least the least margin, by the last read of it, or by a deposit the desk sent for it since. An account that was
-   * not read since the engine started counts as one until it is read if the chain's events showed it to deposit that
-   * much, on the vault directly as well, or the engine's record shows it to have traded: both outlive a restart.
+   * least the least margin, by the last read of it, or by a deposit the desk sent for it since. A position the risk
+   * kernel counts vouches for its account whatever else is known. An account that was not read since the engine started
+   * counts as one until it is read if the engine's record of depositors vouches for it, or if the engine's record of
+   * fills shows it to have traded and the record of depositors knows of no money paid out of it since, nor of a read
+   * that held less than the least margin: both outlive a restart.
    */
   #hasDeposited(account: string): boolean {
     if (this.#depositors.has(account.toLowerCase())) return true
+    if (this.#holdsAPosition(account)) return true
     if (this.#accounts.peek(account) !== undefined) return false
     const { engine } = this.#s
-    return engine.depositors.has(account) || engine.history.of(account as Address, 1).length > 0
+    if (engine.depositors.has(account)) return true
+    return (
+      engine.history.of(account as Address, 1).length > 0 &&
+      !engine.depositors.isOut(account) &&
+      !engine.depositors.readAsEmpty(account)
+    )
   }
 
   /**
@@ -1366,16 +1453,96 @@ export class DeskApi {
 
   /**
    * Whether the desk knows anything of an account: a read of it, however old, something of its that the
-   * desk sent to the chain, the engine's record of what the chain took for it, or a deposit of it that the
-   * engine heard of in the chain's events. The last two outlive a restart. Collateral comes into the vault
-   * by a deposit alone, so an account the desk knows nothing of holds nothing.
+   * desk sent to the chain, the engine's record of what the chain took for it, or the engine's record of
+   * depositors: a deposit of it, money paid out of it, or a read of it. The last two outlive a restart. A
+   * payment ends the record's vouching for an account, not its knowing. Collateral comes into the vault by
+   * a deposit alone, so an account the desk knows nothing of holds nothing.
+   *
+   * The engine's note that the faucet was asked to pay an account outlives a restart as well, and is not
+   * among these: anybody can have one made. It is for a look alone (`account`), which reads such an account
+   * out of an allowance of its own. An order, a deposit, a withdrawal or levels of it are taken as of an
+   * account the desk knows nothing of until a look has read it.
    */
   #knows(account: string): boolean {
+    const { engine } = this.#s
     return (
       this.#accounts.knows(account) ||
       this.#hasDeposited(account) ||
-      this.#s.engine.depositors.has(account)
+      engine.depositors.names(account) ||
+      engine.history.of(account as Address, 1).length > 0
     )
+  }
+
+  /**
+   * Out of which reads a look at an account is read, if any. One that holds a position, as the risk kernel counts them:
+   * the account's own. One the desk knows by a read since it started, or vouches for, or knows by money paid out of it
+   * or by its record of fills: the share that callers have together. One known by a read that showed it holding nothing,
+   * or by the faucet's note alone: the lane of those, apart from all other reads, since anybody can have either made.
+   * Null for an account the desk knows nothing of: nothing is read for it.
+   */
+  #lookLane(account: Address): 'holder' | 'shared' | 'remembered' | null {
+    const { engine } = this.#s
+    if (this.#holdsAPosition(account)) return 'holder'
+    if (this.#accounts.knows(account) || this.#hasDeposited(account)) return 'shared'
+    if (engine.depositors.readAsEmpty(account)) return 'remembered'
+    if (engine.depositors.names(account) || engine.history.of(account, 1).length > 0)
+      return 'shared'
+    return engine.remembered.has(account) ? 'remembered' : null
+  }
+
+  /**
+   * Whether the risk kernel counts a position of the account as standing, or on its way: in the symbol given, or in any.
+   * What it last said, with nothing asked of anybody. False where it has not said.
+   */
+  #holdsAPosition(account: string, symbolId?: bigint): boolean {
+    // The tighter set where the kernel says it: right after it starts, the looser one counts every position it ever knew.
+    const told = this.#s.positions?.()
+    const keys = told?.held ?? told?.keys
+    if (!keys) return false
+    const prefix = `${account.toLowerCase()}:`
+    return symbolId === undefined
+      ? keys.some((key) => key.startsWith(prefix))
+      : keys.includes(`${prefix}${String(symbolId)}`)
+  }
+
+  /**
+   * Whether the last read of an account showed it holding nothing at the desk, no position and no collateral, with
+   * nothing known to have changed it since, however old the read. A deposit since is heard of in the chain's events,
+   * unless the engine's watch went past the block it is in: no read of a block before one gone past counts. Where
+   * nothing was read since the engine started, the engine's record of the last read stands until a deposit is heard:
+   * the blocks a watch went past before a restart are kept in no store. A position the risk kernel counts is never held
+   * to be nothing. It reads nothing.
+   */
+  async #heldNothingWhenRead(account: Address): Promise<boolean> {
+    if (this.#holdsAPosition(account)) return false
+    const kept = this.#accounts.unchanged(account)
+    // Nothing read since the engine started: the engine's record of the last read stands, until a deposit is heard.
+    if (kept === undefined) {
+      return !this.#accounts.knows(account) && this.#s.engine.depositors.heldNothing(account)
+    }
+    const facts = await kept.catch(() => undefined)
+    if (facts === undefined) return false
+    if (this.#s.engine.eventsPassed.some((one) => BigInt(one.block) > facts.block)) return false
+    return !holdsAnything(facts)
+  }
+
+  /**
+   * Whether an account's own signed work, a request to close or levels, has it read: the desk knows it, and no read
+   * showed it holding nothing with nothing heard since. Otherwise it is judged as one that holds nothing, with nothing read.
+   */
+  async #readForItsOwnWork(account: Address): Promise<boolean> {
+    return this.#knows(account) && !(await this.#heldNothingWhenRead(account))
+  }
+
+  /**
+   * Writes down that the faucet was asked to pay an account, before it is sent: after a restart, a look at one that
+   * has neither deposited nor traded reads it by this alone, out of an allowance of its own. One that has is known by
+   * the chain's events and the engine's record already, and is not written down again.
+   */
+  #remember(account: Address): void {
+    const { engine } = this.#s
+    if (engine.depositors.has(account) || engine.history.of(account, 1).length > 0) return
+    engine.remembered.note(account)
   }
 
   /**
@@ -1994,14 +2161,29 @@ export class DeskApi {
       }
       return barred ?? refuse('MARGIN_INSUFFICIENT', NO_DEPOSIT_SEEN)
     }
+    // An account whose last read showed it holding nothing at the desk, and that nothing has changed since, holds
+    // nothing still, however old the read: collateral comes in by a deposit alone, and the desk hears of every deposit.
+    // Its order is refused as one of an account the desk knows nothing of, with nothing read.
+    if (!own && (await this.#heldNothingWhenRead(order.trader))) {
+      if (order.reduceOnly) {
+        throw new InvalidRequestError('a reduce-only order needs a position to reduce')
+      }
+      return barred ?? refuse('MARGIN_INSUFFICIENT', NOTHING_HELD_WHEN_READ)
+    }
     let facts: AccountFacts
     try {
       // From here the node may be asked: a read of the account, if what is kept of it is old or was changed.
       asked.node = true
       facts = await this.#accounts.get(order.trader, caller, true)
     } catch (error) {
-      // No read is to be had for an account the desk knows nothing of: the order is not worked blind.
-      if (error instanceof TooBusyError) return refuse('RATE_LIMIT', error.message)
+      if (error instanceof TooBusyError) {
+        // What lets a client reduce a position does not wait on a count of reads that anybody can take: an order that
+        // only reduces, of a position the risk kernel counts as standing, goes on to the engine, which judges it against
+        // the position as the chain has it, as it does where what is kept is old.
+        if (order.reduceOnly && this.#holdsAPosition(order.trader, order.symbolId)) return null
+        // No read is to be had for any other order: it is not worked blind.
+        return refuse('RATE_LIMIT', error.message)
+      }
       // A node that did not answer says nothing about the order: the engine will ask it again.
       return null
     }
@@ -2164,9 +2346,17 @@ export class DeskApi {
    *
    * Anybody may ask about any address, and an address costs nothing to make. So the chain is read for a
    * look only at an account the desk knows something of: one it has read before, has sent something to
-   * the chain for, or keeps a history of. Of any other the desk keeps nothing, and shows that: an
-   * account that holds nothing. What its owner did on the contracts without the desk shows once the desk
-   * reads the account, for an order it signs or after something the desk sends for it.
+   * the chain for, keeps a history of, or that the faucet paid. Of any other the desk keeps nothing, and
+   * shows that: an account that holds nothing. What its owner did on the contracts without the desk shows
+   * once the desk reads the account, for an order it signs or after something the desk sends for it.
+   *
+   * An account the desk knows and has not read since it started is read for the look, within what the
+   * caller may cause. One that the desk knows by nothing but its note that the faucet was asked to pay it
+   * is read out of an allowance of its own, apart from every other read: anybody can have such a note
+   * made, and looks at them take nothing that clients' accounts need. One that holds a position, as the risk
+   * kernel counts the positions that stand, is read as the account's own, out of nothing that anybody can use
+   * up. Where no read is to be had, the look says that the account is loading, and gives none of what the
+   * chain holds: never that it holds nothing.
    * @param caller Who asks, as the open API names its callers: the reads of the chain are counted by caller.
    */
   async account(of: unknown, caller?: string): Promise<AccountView> {
@@ -2176,6 +2366,18 @@ export class DeskApi {
     // A read of the chain stands within what the desk may ask its node.
     await this.#node.look()
     // What the chain holds for the account, as it was last read. The marks are of this moment.
+    // What shows a client the position she holds does not wait on a count of reads that anybody can take.
+    const lane = this.#lookLane(account)
+    let facts = NOTHING_KEPT
+    let loading = false
+    if (lane !== null) {
+      try {
+        facts = await this.#accounts.get(account, caller, false, lane)
+      } catch (error) {
+        if (!(error instanceof TooBusyError)) throw error
+        loading = true
+      }
+    }
     const {
       free,
       locked,
@@ -2187,7 +2389,7 @@ export class DeskApi {
       locks,
       netDeposits,
       held,
-    } = this.#knows(account) ? await this.#accounts.get(account, caller) : NOTHING_KEPT
+    } = facts
     // The sides that stand over their budget, as the risk kernel shows them. None on an ordinary day, and none
     // to ask for of an account that holds no position: the kernel's count may need a read of the chain.
     const holds = positions.some((position) => position.size !== 0n)
@@ -2252,6 +2454,7 @@ export class DeskApi {
     const taken = pending.amount > free ? free : pending.amount
     return {
       address: account,
+      loading,
       free,
       locked,
       lockedForOrders: INSTRUMENTS.flatMap((instrument, index) => {
@@ -2746,7 +2949,9 @@ export class DeskApi {
     if (index < 0) return
     let facts: AccountFacts
     try {
-      facts = this.#knows(trader) ? await this.#accounts.get(trader, caller, true) : NOTHING_KEPT
+      facts = (await this.#readForItsOwnWork(trader))
+        ? await this.#accounts.get(trader, caller, true)
+        : NOTHING_KEPT
     } catch {
       return
     }
@@ -3053,6 +3258,9 @@ export class DeskApi {
     }
     let outcome: Awaited<ReturnType<Awaited<ReturnType<RelayApi['faucet']>>['wait']>>
     let sent = false
+    // Whatever the relayer makes of it, the grant this sends or the one it finds the account to have had: the account
+    // is one the faucet paid, and is known through a restart from here on.
+    this.#remember(to)
     try {
       const transaction = await this.#s.relay.faucet(to)
       sent = true
@@ -3686,7 +3894,9 @@ export class DeskApi {
     // changed by something the desk sent, as a fill is.
     let facts: AccountFacts | undefined
     try {
-      facts = this.#knows(trader) ? await this.#accounts.get(trader, caller, true) : NOTHING_KEPT
+      facts = (await this.#readForItsOwnWork(trader))
+        ? await this.#accounts.get(trader, caller, true)
+        : NOTHING_KEPT
     } catch {
       facts = undefined
     }
@@ -4031,6 +4241,12 @@ export class DeskApi {
         caller,
       )
     }
+    if (await this.#heldNothingWhenRead(trader)) {
+      throw this.#keptRefusal(
+        'this account held nothing at the desk when it was last read, and the desk has seen no deposit of it since, so it holds nothing to withdraw',
+        caller,
+      )
+    }
     // The minute after five refusals holds it as it holds everything, before anything is read, and so do the
     // allowances that hold it.
     const depositorSigned = this.#holderSigned(trader, digest, signature, true)
@@ -4235,6 +4451,10 @@ export class DeskApi {
 /** What an order is told of an account that the desk knows nothing of. */
 export const NO_DEPOSIT_SEEN =
   'There is not enough free collateral: the desk has seen no deposit of this account. One sent to the vault directly is seen within a minute.'
+
+/** What an order is told of an account whose last read showed it holding nothing, with no deposit of it heard since. */
+export const NOTHING_HELD_WHEN_READ =
+  'There is not enough free collateral: this account held nothing at the desk when it was last read, and the desk has seen no deposit of it since. One sent to the vault directly is seen within a minute.'
 
 /** What an order is told whose worst price no fill can reach. It is the order's own doing, and counts against it. */
 export const BEYOND_THE_BAND =

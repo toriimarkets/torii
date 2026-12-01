@@ -3,10 +3,11 @@
  * to connect, the network to switch to, test USDC to take, and a trading session to start. No panel walks a visitor
  * through them: the button says the next one, and does it.
  *
- * `start` is the session, and before an account's first position its declaration, which the session's key signs: one
- * signature of the wallet's for both. Null: nothing stands in the way, and the button places the order.
+ * `loading`: the account's balance is not known yet, and the button waits for it: nothing is offered of test USDC
+ * before it is. `start` is the session, and before an account's first position its declaration, which the session's
+ * key signs: one signature of the wallet's for both. Null: nothing stands in the way, and the button places the order.
  */
-export type Step = 'connect' | 'network' | 'collateral' | 'start' | null
+export type Step = 'connect' | 'network' | 'loading' | 'collateral' | 'start' | null
 
 /** What the page knows of the visitor that decides the step. */
 export interface Standing {
@@ -15,6 +16,8 @@ export interface Standing {
   readonly walletChainId: number | undefined
   /** The network the desk's contracts are on. */
   readonly deskChainId: number
+  /** Whether the account was read: until it is, whether it holds anything is not known. */
+  readonly read: boolean
   /** Whether the account holds collateral in the vault, free or as margin. */
   readonly funded: boolean
   /** Whether this tab holds a session key of the account's. */
@@ -28,9 +31,19 @@ export function stepOf(standing: Standing): Step {
   if (standing.walletChainId !== undefined && standing.walletChainId !== standing.deskChainId) {
     return 'network'
   }
+  if (!standing.read) return 'loading'
   if (!standing.funded) return 'collateral'
   if (!standing.session || standing.declares) return 'start'
   return null
+}
+
+/**
+ * The account as the open API answered it, if the answer was a read of it. While the desk says the account is loading,
+ * as for a moment after it started again, the figures in the answer mean nothing: the page takes the account as not
+ * read, shows its balance as loading, and offers nothing until the next answer.
+ */
+export function readOf<T extends { readonly loading?: boolean }>(answer: T): T | undefined {
+  return answer.loading === true ? undefined : answer
 }
 
 /**
@@ -70,6 +83,8 @@ export function stepAction(
       return 'Connect wallet'
     case 'network':
       return `Switch to ${NETWORKS[deskChainId] ?? 'the desk’s network'}`
+    case 'loading':
+      return 'Loading balance…'
     case 'collateral':
       return offer === 'deposit' ? 'Deposit' : 'Get test USDC'
     case 'start':

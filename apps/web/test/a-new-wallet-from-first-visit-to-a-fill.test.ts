@@ -1,12 +1,14 @@
 // A new wallet, from a first visit to a filled order.
 //
 // No panel walks a visitor through a first trade. The ticket's one button says what stands between the visitor and an
-// order, and does it, in order: connect the wallet, switch it to the desk's network, get test USDC, start a trading
-// session, and then the order itself. This file walks a new wallet through each step as the page decides it
-// (`stepOf`), renders the ticket as the page renders it at each, runs "Get test USDC" as the page runs it against a desk
-// and a wallet of its own, and ends on the receipt of a filled order. It holds as well that the page's code offers no
-// panel for a first trade, and what is offered once the faucet's one grant was had: a deposit while the wallet holds
-// test USDC, and then nothing, with the one line that the faucet pays each address once.
+// order, and does it, in order: connect the wallet, switch it to the desk's network, wait for the balance, get test
+// USDC, start a trading session, and then the order itself. This file walks a new wallet through each step as the page
+// decides it (`stepOf`), renders the ticket as the page renders it at each, runs "Get test USDC" as the page runs it
+// against a desk and a wallet of its own, and ends on the receipt of a filled order. It holds as well that the page's
+// code offers no panel for a first trade, and what is offered once the faucet's one grant was had: a deposit while the
+// wallet holds test USDC, and then nothing, with the one line that the faucet pays each address once. And while the desk
+// says an account is loading, as for a moment after it started again, the page offers nothing and does nothing for it:
+// no faucet, no deposit, no order.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -21,13 +23,19 @@ import { Ticket } from '../src/components/Ticket.tsx'
 import {
   offerOf,
   onceLine,
+  readOf,
   startNote,
   stepOf,
   type Standing,
   type Step,
 } from '../src/first-steps.ts'
 import type { AccountView, OrderResult, SymbolView, Wire } from '../src/types.ts'
-import { getTestUsdc, PAID_ONCE, type TestUsdcDeps } from '../src/wallet/test-usdc.ts'
+import {
+  getTestUsdc,
+  PAID_ONCE,
+  STILL_LOADING,
+  type TestUsdcDeps,
+} from '../src/wallet/test-usdc.ts'
 
 const TRADER: Address = '0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0'
 const BASE_SEPOLIA = 84_532
@@ -63,6 +71,7 @@ const TOYOTA = {
 function account(changed: Record<string, unknown> = {}): Wire<AccountView> {
   return {
     address: TRADER,
+    loading: false,
     free: '0',
     locked: '0',
     lockedForOrders: [],
@@ -131,9 +140,14 @@ const text = (html: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-/** A desk and a wallet of this file's own: the faucet's grant once an address, a read of the account, a deposit. */
-function aDesk(start: Wire<AccountView>) {
+/**
+ * A desk and a wallet of this file's own: the faucet's grant once an address, a read of the account, a deposit. A read
+ * comes to the page as the page's hook gives it, with nothing for an answer that says the account is loading: as many of
+ * those as `loadingReads` before the account is read.
+ */
+function aDesk(start: Wire<AccountView>, loadingReads = 0) {
   let held = start
+  let loading = loadingReads
   const calls: string[] = []
   const deps: TestUsdcDeps = {
     faucet: (trader) => {
@@ -144,7 +158,11 @@ function aDesk(start: Wire<AccountView>) {
     },
     account: () => {
       calls.push('account')
-      return Promise.resolve(held)
+      if (loading > 0) {
+        loading -= 1
+        return Promise.resolve(readOf(account({ loading: true })))
+      }
+      return Promise.resolve(readOf(held))
     },
     deposit: (amount, permitNonce) => {
       calls.push(`deposit ${amount.toString()} with permit ${permitNonce.toString()}`)
@@ -174,6 +192,7 @@ describe('a new wallet, from a first visit to a filled order', () => {
       connected: false,
       walletChainId: undefined,
       deskChainId: BASE_SEPOLIA,
+      read: false,
       funded: false,
       session: false,
       declares: true,
@@ -186,9 +205,14 @@ describe('a new wallet, from a first visit to a filled order', () => {
     expect(stepOf(standing)).toBe('network')
     said.push(button(ticket('network', account())).says)
 
-    // 3. On Base Sepolia, with no test USDC: the button gets it, the faucet's grant and then its deposit, with the one
-    // permit the wallet signs.
+    // 3. On Base Sepolia, before the account's first answer: the button waits for the balance.
     standing = { ...standing, walletChainId: BASE_SEPOLIA }
+    expect(stepOf(standing)).toBe('loading')
+    said.push(button(ticket('loading', undefined)).says)
+
+    // 4. Read, with no test USDC: the button gets it, the faucet's grant and then its deposit, with the one permit the
+    // wallet signs.
+    standing = { ...standing, read: true }
     expect(stepOf(standing)).toBe('collateral')
     said.push(button(ticket('collateral', account())).says)
     const desk = aDesk(account())
@@ -196,7 +220,7 @@ describe('a new wallet, from a first visit to a filled order', () => {
     expect(desk.calls).toEqual(['faucet', 'account', 'deposit 5000000000 with permit 0'])
     expect(desk.held().free).toBe('5000000000')
 
-    // 4. Funded, with no session yet, and the declaration to make before a first position: the button starts a trading
+    // 5. Funded, with no session yet, and the declaration to make before a first position: the button starts a trading
     // session, under the one line on what its signature allows, once the declaration is ticked.
     standing = { ...standing, funded: BigInt(desk.held().free) > 0n }
     expect(stepOf(standing)).toBe('start')
@@ -206,7 +230,7 @@ describe('a new wallet, from a first visit to a filled order', () => {
     expect(text(starting)).toContain(startNote(true))
     expect(text(starting)).toContain(DECLARATION)
 
-    // 5. The session started, and its key signed the declaration: the button is the order.
+    // 6. The session started, and its key signed the declaration: the button is the order.
     standing = { ...standing, session: true, declares: false }
     expect(stepOf(standing)).toBeNull()
     const ready = ticket(null, desk.held())
@@ -214,7 +238,7 @@ describe('a new wallet, from a first visit to a filled order', () => {
     expect(button(ready).pressable).toBe(true)
     expect(button(ready).kind).toBe('t-submit buy')
 
-    // 6. The order is filled, and the receipt says so.
+    // 7. The order is filled, and the receipt says so.
     const filled = {
       status: 'filled',
       fills: [
@@ -239,6 +263,7 @@ describe('a new wallet, from a first visit to a filled order', () => {
     expect(said).toEqual([
       'Connect wallet',
       'Switch to Base Sepolia',
+      'Loading balance…',
       'Get test USDC',
       'Start trading session',
       'Buy 100 shares',
@@ -273,11 +298,52 @@ describe('"Get test USDC" once the faucet has paid the address', () => {
     await expect(getTestUsdc(TRADER, desk.held(), desk.deps)).rejects.toThrow(PAID_ONCE)
     expect(desk.calls).toEqual(['account'])
   })
+})
 
-  it('asks the faucet where the account could not be read, and goes on whatever it answers', async () => {
+describe('an account the desk says is loading, as for a moment after it started again', () => {
+  const loading = account({ loading: true })
+
+  it('is not read: its figures mean nothing, and nothing is offered of test USDC', () => {
+    expect(readOf(loading)).toBeUndefined()
+    expect(readOf(account())).toEqual(account())
+    expect(offerOf(readOf(loading))).toBeNull()
+  })
+
+  it('has the button wait for the balance, whatever else stands: it gets nothing and places no order', () => {
+    const connected: Standing = {
+      connected: true,
+      walletChainId: BASE_SEPOLIA,
+      deskChainId: BASE_SEPOLIA,
+      read: false,
+      funded: false,
+      session: false,
+      declares: true,
+    }
+    expect(stepOf(connected)).toBe('loading')
+    expect(stepOf({ ...connected, funded: true, session: true, declares: false })).toBe('loading')
+    const waiting = ticket('loading', readOf(loading))
+    expect(button(waiting)).toEqual({
+      says: 'Loading balance…',
+      pressable: false,
+      kind: 't-submit',
+    })
+    expect(text(waiting)).not.toContain(onceLine('5,000'))
+    expect(text(waiting)).not.toContain('Get test USDC')
+  })
+
+  it('asks nothing of the faucet, and deposits nothing, before the account is read', async () => {
     const desk = aDesk(account({ faucetClaimed: true, wallet: '400000000' }))
-    await getTestUsdc(TRADER, undefined, desk.deps)
-    expect(desk.calls).toEqual(['faucet', 'account', 'deposit 400000000 with permit 0'])
+    await expect(getTestUsdc(TRADER, readOf(loading), desk.deps)).rejects.toThrow(STILL_LOADING)
+    expect(desk.calls).toEqual([])
+  })
+
+  it('deposits nothing after the grant while the read that follows it says loading', async () => {
+    const desk = aDesk(account(), 1)
+    await expect(getTestUsdc(TRADER, account(), desk.deps)).rejects.toThrow(STILL_LOADING)
+    expect(desk.calls).toEqual(['faucet', 'account'])
+    // Read the next time: the grant is there, and the button deposits it.
+    await getTestUsdc(TRADER, readOf(desk.held()), desk.deps)
+    expect(desk.calls).toEqual(['faucet', 'account', 'account', 'deposit 5000000000 with permit 0'])
   })
 })
 

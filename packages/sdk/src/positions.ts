@@ -177,6 +177,20 @@ export class PositionIndex {
   }
 
   /**
+   * The positions the index has read with a size, by `account:symbol` with the account in lower case: none that is only
+   * known and not read yet. Tighter than `standing`, which counts every position it ever knew until it has read it, as
+   * right after a start: for whoever must not take an account that once held a position for one that holds one. Asks
+   * nothing.
+   */
+  held(): Set<string> {
+    const keys = new Set<string>()
+    for (const [key, known] of this.#known) {
+      if (known.position !== null && known.position.size !== 0n) keys.add(key)
+    }
+    return keys
+  }
+
+  /**
    * Marks a position as changed without waiting for its event: a service knows the fills it signed.
    * @param atLeast The block of the event that touched it: a read of an older block does not count.
    */

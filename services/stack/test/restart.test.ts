@@ -1,5 +1,14 @@
 import { localAccount } from '@desk/localchain'
-import { band, INSTRUMENTS, scenarioPrices, STOCKS, tickSize, type Px } from '@desk/params'
+import {
+  band,
+  INSTRUMENTS,
+  ONCHAIN,
+  scenarioPrices,
+  STOCKS,
+  tickSize,
+  USD_UNITS,
+  type Px,
+} from '@desk/params'
 import type { RelayApi } from '@desk/relayer'
 import { declarationText, LOCK, NoLongerKeptError, settlementAbi, SYMBOL_STATE } from '@desk/sdk'
 import { memoryStore, type Store } from '@desk/runtime'
@@ -9,6 +18,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { DeskClient } from '../src/index.ts'
 import { lagging, startWorld, withoutEvents, type World } from './world.ts'
 
+/** The least margin a position carries: deposits that come to it have the record vouch for an account. */
+const LEAST = ONCHAIN.minPositionMarginUsd * USD_UNITS
 const FX = 1
 const TOYOTA = 3
 const SONY = 4
@@ -200,6 +211,18 @@ describe('a restart loses nothing', () => {
         true,
       ])
       expect(stack.engine.depositors.has(nobody)).toBe(false)
+      // An account the faucet paid that neither deposited nor traded: nothing else that outlives a restart knows it, and
+      // an engine that forgot it would have the open API answer it as new.
+      const paidOnly = localAccount('somebody the faucet paid, who never deposited').address
+      stack.engine.remembered.note(paidOnly)
+      // What the record of depositors learned besides deposits: money paid out of one account, which ends its vouching
+      // and not its knowing, and a read of another that showed it holding nothing, which refuses its orders with nothing
+      // read. An engine that forgot either would vouch for both again.
+      const paidOut = localAccount('somebody who took out what they put in').address
+      const readEmpty = localAccount('somebody read as holding nothing').address
+      for (const one of [paidOut, readEmpty]) stack.engine.depositors.note(one, LEAST)
+      stack.engine.depositors.paidOut(paidOut)
+      stack.engine.depositors.read(readEmpty, 'nothing', 1n)
       // A declaration that the open API took: an engine that forgot it would refuse the account's openings again.
       const message = declarationText(alice.address, world.chain.deployment.chainId)
       const declaredAtMs = stack.engine.declarations.note(
@@ -257,6 +280,14 @@ describe('a restart loses nothing', () => {
         true,
       ])
       expect(stack.engine.depositors.has(nobody)).toBe(false)
+      expect(stack.engine.remembered.has(paidOnly)).toBe(true)
+      expect(stack.engine.remembered.has(nobody)).toBe(false)
+      expect([
+        stack.engine.depositors.has(paidOut),
+        stack.engine.depositors.isOut(paidOut),
+        stack.engine.depositors.has(readEmpty),
+        stack.engine.depositors.heldNothing(readEmpty),
+      ]).toEqual([false, true, false, true])
       expect(stack.engine.declarations.at(alice.address)).toBe(declaredAtMs)
       expect(stack.engine.levels.of(alice.address, TOYOTA)).toEqual(levels)
       expect(stack.engine.declarations.at(bob.address)).toBeUndefined()

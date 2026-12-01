@@ -18,6 +18,9 @@ export interface TestUsdcDeps {
 /** What a visitor is told whose address has had the faucet's grant and whose wallet holds none of it. */
 export const PAID_ONCE = 'This address has had its test USDC: the faucet pays each address once.'
 
+/** What is said where the account's balance is not known yet: nothing is asked of the faucet until it is. */
+export const STILL_LOADING = 'Your balance is still loading. Try again in a moment.'
+
 /**
  * Brings test USDC into the account: the faucet's grant where the address has not had it, then whatever the wallet holds,
  * deposited with one permit that the wallet signs. The token's faucet pays an address once, whoever asks; after that the
@@ -28,12 +31,13 @@ export async function getTestUsdc(
   before: Wire<AccountView> | undefined,
   deps: TestUsdcDeps,
 ): Promise<void> {
-  // An account the desk could not read just now is not known to have had the grant. The faucet is asked: it pays an
-  // address once, and after it the desk reads the account as one it has just touched.
-  if (!before) await deps.faucet(trader).catch(() => undefined)
-  else if (!before.faucetClaimed) await deps.faucet(trader)
+  // An account that is not read yet is not known to have had the grant, nor to hold none: nothing is asked of the
+  // faucet for it, nor deposited, until its balance is known.
+  if (!before) throw new Plain(STILL_LOADING)
+  if (!before.faucetClaimed) await deps.faucet(trader)
   const now = await deps.account()
-  if (!now || BigInt(now.wallet) === 0n) throw new Plain(PAID_ONCE)
+  if (!now) throw new Plain(STILL_LOADING)
+  if (BigInt(now.wallet) === 0n) throw new Plain(PAID_ONCE)
   await deps.deposit(BigInt(now.wallet), BigInt(now.permitNonce))
 }
 

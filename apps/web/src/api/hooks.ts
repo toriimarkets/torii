@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { Address } from 'viem'
+import { readOf } from '../first-steps.ts'
 import type { CandleInterval } from '../types.ts'
 import { desk } from './desk.ts'
 
@@ -99,7 +100,10 @@ export function useStats() {
   })
 }
 
-/** What an account holds. Asked again every three seconds while a wallet is connected. */
+/**
+ * What an account holds. Asked again every three seconds while a wallet is connected. While the desk says that the
+ * account is loading, there is no data: every page that reads the account takes it as not read (`readOf`).
+ */
 export function useAccountView(address: Address | undefined, closely = false) {
   return useQuery({
     queryKey: ['account', address ?? null],
@@ -107,6 +111,7 @@ export function useAccountView(address: Address | undefined, closely = false) {
       if (!address) throw new Error('no account')
       return desk.account(address)
     },
+    select: readOf,
     enabled: address !== undefined,
     // While an order of the account's is under way, and while something is locked for one, it is asked for
     // more often: what the desk has set aside for an order shows for a second or two, and should not be

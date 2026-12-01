@@ -514,6 +514,7 @@ export function Ticket(props: {
           disabled={
             props.busy ||
             nothingToGet ||
+            props.step === 'loading' ||
             (props.step === null && why !== null) ||
             (props.step === 'start' && props.declares && !declared)
           }

@@ -3,6 +3,7 @@
  */
 export * from './books.ts'
 export * from './depositors.ts'
+export * from './remembered.ts'
 export * from './engine.ts'
 export * from './faucet-hour.ts'
 export * from './financing.ts'

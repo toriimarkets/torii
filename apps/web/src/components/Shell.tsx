@@ -152,7 +152,9 @@ export function Shell(props: {
         {wallet.address !== undefined && (
           <p className="balance">
             <span className="balance-label">Balance</span>{' '}
-            <span className="num">{balance === null ? '—' : usd(balance)}</span>
+            <span className="num">
+              {balance !== null ? usd(balance) : account.isError ? '—' : 'Loading…'}
+            </span>
             {offer !== null && (
               <button
                 type="button"
